@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       push:
-        description: 'Push to nuget.org'
+        description: 'Publish an existing release tag from main'
         required: false
         type: boolean
         default: false
@@ -34,6 +34,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     outputs:
       commit: ${{ steps.source.outputs.commit }}
@@ -54,18 +55,16 @@ jobs:
           REQUESTED_PUSH: ${{ inputs.push }}
         run: |
           publish=false
-          expected_commit="$GITHUB_SHA"
+          expected_commit=''
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
-            publish=true
+            expected_commit="$GITHUB_SHA"
           else
             VERSION="$REQUESTED_VERSION"
             if [[ "$REQUESTED_PUSH" == true ]]; then
-              if [[ "$VERSION" != 1.0.16 ]]; then
-                echo 'Manual publishing is reserved for the verified v1.0.16 recovery.' >&2
-                exit 1
+              if [[ "$VERSION" == 1.0.16 ]]; then
+                expected_commit=22ee9f4df9f26c5dcd80718de265c6637cf45d60
               fi
-              expected_commit=22ee9f4df9f26c5dcd80718de265c6637cf45d60
               publish=true
             fi
           fi
@@ -73,9 +72,10 @@ jobs:
             echo 'Expected a NuGet version with three numeric components and an optional prerelease suffix.' >&2
             exit 1
           fi
-          if [[ "$publish" == true ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push || "$publish" == true ]]; then
             commit=$(git rev-parse --verify "refs/tags/v${VERSION}^{commit}")
-            if [[ "$commit" != "$expected_commit" ]] || ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            if [[ -n "$expected_commit" && "$commit" != "$expected_commit" ]] ||
+               ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
               echo 'The release tag must match the expected source commit on main.' >&2
               exit 1
             fi
@@ -85,6 +85,19 @@ jobs:
           fi
           printf 'version=%s\ncommit=%s\npublish=%s\n' "$VERSION" "$commit" "$publish" >> "$GITHUB_OUTPUT"
           printf 'Resolved version %s at %s (publish=%s)\n' "$VERSION" "$commit" "$publish"
+
+      - name: Require successful main CI for the tagged commit
+        if: steps.source.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          verified=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --event push --commit "$RELEASE_COMMIT" --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          if [[ "$verified" != "$RELEASE_COMMIT" ]]; then
+            echo 'The tagged commit needs a successful CI run from a push to main.' >&2
+            exit 1
+          fi
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -116,8 +129,11 @@ jobs:
 
   publish-nuget:
     needs: pack
-    if: needs.pack.outputs.publish == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      needs.pack.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    environment: production
     permissions:
       id-token: write
     steps:
