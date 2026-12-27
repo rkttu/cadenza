@@ -15,7 +15,8 @@ if [[ $mode == probe ]]; then
     [[ $(ls -1 /sys/class/net) == lo ]]
     [[ $(wc -l </proc/net/route) == 1 ]]
     read -r quota period </sys/fs/cgroup/cpu.max
-    [[ $quota =~ ^[0-9]+$ ]] && (( quota == cpu * period ))
+    [[ $quota =~ ^[0-9]+$ && $period =~ ^[0-9]+$ ]]
+    (( period > 0 && quota == cpu * period ))
     [[ $(cat /sys/fs/cgroup/memory.max) == "$memory" ]]
     [[ $(cat /sys/fs/cgroup/memory.swap.max) == 0 ]]
     [[ $(cat /sys/fs/cgroup/pids.max) == "$processes" ]]
@@ -41,6 +42,16 @@ input=${4:-}
 ulimit -f 32768
 ulimit -c 0
 mkdir -p /scratch/app "$TMPDIR" "$HOME"
+mkdir -p "$NUGET_PACKAGES"
+cp -r /feed/verified-cache/. "$NUGET_PACKAGES/"
+shopt -s nullglob
+seed_archives=("$NUGET_PACKAGES"/*/*/*.nupkg)
+(( ${#seed_archives[@]} > 0 ))
+for archive in "${seed_archives[@]}"; do
+    [[ ${archive##*/} != cadenza.* ]]
+    cmp -s "$archive" "/feed/${archive##*/}"
+done
+shopt -u nullglob
 cp /input/*.cs /scratch/app/
 cp /input/global.json /scratch/app/
 cat > /scratch/app/NuGet.Config <<'XML'
@@ -50,6 +61,7 @@ cat > /scratch/app/NuGet.Config <<'XML'
 </configuration>
 XML
 cd /scratch/app
+[[ ! -e "$NUGET_PACKAGES/${sdk,,}/$version" ]]
 if ! dotnet build app.cs --disable-build-servers -v:diag -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
     tail -c 8192 /scratch/build.log >&2
     for stat in memory.events pids.events; do

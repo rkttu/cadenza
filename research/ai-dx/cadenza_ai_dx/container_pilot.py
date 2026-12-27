@@ -107,6 +107,8 @@ def _control(inputs: Path, feed: Path, image: str, private_canary: Path) -> dict
 def _prepare_feed(root: Path, candidate: Path, repo: Path, pairs: list[dict]) -> Path:
     feed = root / "feed"
     feed.mkdir()
+    verified_cache = feed / "verified-cache"
+    verified_cache.mkdir()
     resolve = root / "prepare"
     resolve.mkdir()
     config = ET.Element("configuration")
@@ -136,6 +138,13 @@ def _prepare_feed(root: Path, candidate: Path, repo: Path, pairs: list[dict]) ->
                        cwd=folder, env=env, check=True, timeout=180)
     for archive in sorted(cache.rglob("*.nupkg")):
         if not archive.name.lower().startswith("cadenza."):
+            metadata = read_json(archive.parent / ".nupkg.metadata")
+            if metadata.get("source") != "https://api.nuget.org/v3/index.json":
+                raise ValueError("The dependency seed must come from the fresh trusted NuGet restore.")
+            package_folder = archive.parent.relative_to(cache)
+            if len(package_folder.parts) != 2:
+                raise ValueError("Unexpected installed dependency cache layout.")
+            shutil.copytree(archive.parent, verified_cache / package_folder)
             shutil.copyfile(archive, feed / archive.name)
     for archive in sorted(candidate.glob("*.nupkg")):
         shutil.copyfile(archive, feed / archive.name)
@@ -266,8 +275,9 @@ def run_pilot(repo: Path, candidate_directory: Path, summary_path: Path, image: 
                             "package_sha256": packages[sdk],
                             "initial": asdict(initial), "final": asdict(final)})
     return {"schema_version": 1, "candidate": asdict(candidate), "image": image, "runtime": container_version,
+            "limits": asdict(PILOT_LIMITS),
             "run_id": manifest["runId"], "run_attempt": manifest["runAttempt"], "controls": controls,
-            "offline_feed_archives": len(feed_manifest),
+            "offline_feed_archives": len(feed_manifest), "verified_dependency_seed_archives": len(feed_manifest) - len(packages),
             "offline_feed_sha256": hashlib.sha256(json.dumps(feed_manifest, separators=(",", ":")).encode()).hexdigest(),
             "results": results}
 
