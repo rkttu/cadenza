@@ -2,15 +2,19 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, validation/cadenza-1.0.16]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  CADENZA_VERSION: 1.0.16-ci.${{ github.run_id }}.${{ github.run_attempt }}
 
 jobs:
   pack:
@@ -22,33 +26,97 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-
-      - name: Print dotnet info
-        run: dotnet --info
-
-      - name: Pack all SDKs
-        shell: bash
+      - name: Pack and verify all packages
+        shell: pwsh
         run: |
-          VERSION="0.1.0-ci.${{ github.run_number }}+${GITHUB_SHA::7}"
-          dotnet pack build/Cadenza.Packaging.proj \
-            -c Release \
-            -o ./artifacts \
-            -p:Version="${VERSION}" \
-            -p:RepositoryCommit="${GITHUB_SHA}"
-
-      - name: List artifacts
-        shell: bash
-        run: ls -la ./artifacts
-
-      - name: Upload nupkgs
+          dotnet pack build/Cadenza.Packaging.proj -c Release -o artifacts/candidate "-p:Version=$env:CADENZA_VERSION" "-p:RepositoryCommit=$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/New-CandidateManifest.ps1 -PackageDirectory artifacts/candidate -Version $env:CADENZA_VERSION -Commit $env:GITHUB_SHA -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT
+      - name: Upload shared candidate
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: nupkgs-${{ github.run_number }}
-          path: ./artifacts/*.nupkg
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/candidate/
+          if-no-files-found: error
+
+  consume:
+    name: consume candidate (${{ matrix.os }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/candidate
+      - name: Verify the same Linux candidate
+        shell: pwsh
+        run: |
+          ./build/New-CandidateManifest.ps1 -PackageDirectory artifacts/candidate -Version $env:CADENZA_VERSION -Commit $env:GITHUB_SHA -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT -Verify
+          $manifest = Get-Content artifacts/candidate/candidate-manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.workingTreeDirty) { throw 'CI candidate must come from a clean checkout.' }
+          New-Item -ItemType Directory -Path artifacts/evidence | Out-Null
+          $sdk = dotnet --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @{ os = $env:RUNNER_OS; dotnetSdk = $sdk; image = "$env:ImageOS/$env:ImageVersion" } |
+            ConvertTo-Json | Set-Content artifacts/evidence/runner.json
+      - name: Unit tests
+        shell: pwsh
+        run: dotnet test tests/Cadenza.UnitTests/Cadenza.UnitTests.csproj --results-directory artifacts/evidence --logger 'trx;LogFileName=unit.trx'
+      - name: Candidate package and documentation tests
+        shell: pwsh
+        env:
+          CADENZA_CANDIDATE_DIR: ${{ github.workspace }}/artifacts/candidate
+          CADENZA_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/evidence/checks
+        run: dotnet test tests/Cadenza.PackageTests/Cadenza.PackageTests.csproj --results-directory artifacts/evidence --logger 'trx;LogFileName=package.trx'
+      - name: Upload runner evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}
+          path: artifacts/evidence/
+          if-no-files-found: warn
+
+  verify:
+    name: verify three-OS candidate evidence
+    if: ${{ always() && needs.pack.result == 'success' }}
+    needs: [pack, consume]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/candidate
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evidence-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: artifacts/downloads
+      - name: Verify checks and TRX across Windows, Linux and macOS
+        shell: pwsh
+        run: |
+          ./build/New-CandidateManifest.ps1 -PackageDirectory artifacts/candidate -Version $env:CADENZA_VERSION -Commit $env:GITHUB_SHA -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT -Verify
+          foreach ($os in 'Windows','Linux','macOS') {
+            $from = Join-Path artifacts/downloads "evidence-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$os"
+            $to = Join-Path artifacts/evidence $os
+            New-Item -ItemType Directory -Path $to -Force | Out-Null
+            Copy-Item -Path (Join-Path $from '*') -Destination $to -Recurse -ErrorAction Stop
+          }
+          ./build/Test-CandidateEvidence.ps1 -PackageDirectory artifacts/candidate -EvidenceDirectory artifacts/evidence -SummaryPath artifacts/candidate-summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/candidate-summary.json
           if-no-files-found: error

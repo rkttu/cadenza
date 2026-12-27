@@ -137,7 +137,7 @@ packaging/
 build/
   Cadenza.Packaging.proj   # 5개 SDK를 한 번에 pack하는 traversal 프로젝트
 samples/                   # canonical 예제 스크립트
-.github/workflows/         # CI (pack) + release (pack + nuget.org push)
+.github/workflows/         # 후보 검증 및 릴리스 워크플로
 ```
 
 ## 로컬 빌드
@@ -146,14 +146,14 @@ samples/                   # canonical 예제 스크립트
 dotnet pack build/Cadenza.Packaging.proj -c Release -o ./artifacts -p:Version=1.0.15-local
 ```
 
-`./artifacts` 아래에 4개의 `.nupkg`가 생성됩니다. 스크립트에서 소비하려면 옆에 `nuget.config`를 두고 `<add key="local" value="…/artifacts" />` 소스를 추가합니다.
+`./artifacts`에 SDK 5종, `Cadenza.Templates`, `Cadenza.SdkResolver`의 `.nupkg` 7개를 생성합니다. 로컬 빌드를 사용하려면 스크립트의 NuGet 구성에 해당 디렉터리를 추가하고 `dotnet pack`에 지정한 버전을 스크립트에 고정합니다. 로컬 템플릿 패키지에서 만든 시작 파일에도 같은 SDK 버전을 지정합니다.
 
 ## 게시
 
 CI/CD는 [.github/workflows/](.github/workflows/)에 구성돼 있습니다:
 
-- [ci.yml](.github/workflows/ci.yml) — push/PR마다 Linux/macOS/Windows에서 모든 SDK pack + Linux artifact 업로드
-- [release.yml](.github/workflows/release.yml) — `v*` 태그 push 또는 `workflow_dispatch`로 실행. `NUGET_API_KEY` repository secret으로 nuget.org에 push 후 GitHub release 생성
+- [ci.yml](.github/workflows/ci.yml) — Linux, macOS, Windows에서 패키징합니다. 소비 검증은 Linux에서 만든 후보 7개의 버전, 소스 커밋과 해시를 대조한 뒤 세 OS에서 같은 후보를 사용합니다. SDK 5종의 실행, Agent API 두 경로, 템플릿 생성, 리졸버의 정확한 버전 위임을 확인합니다. 후보 제거 대조와 단위 및 통합 테스트 결과도 기록합니다.
+- [release.yml](.github/workflows/release.yml) — `v*` 태그를 푸시하면 NuGet 패키지를 게시하고 GitHub 릴리스를 생성합니다. 수동 실행은 입력 버전으로 패키지를 만들고 `push`를 켰을 때 NuGet에 게시합니다.
 
 릴리스 하려면 `v1.0.7` 같은 태그를 push 하거나, `release.yml`을 버전 입력과 함께 수동 실행.
 

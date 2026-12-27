@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "mode": "offline",
+  "origin": "synthetic",
+  "studyId": "synthetic-cadenza-pilot",
+  "seed": 20261227,
+  "isolation": {
+    "cpu": 2,
+    "memoryMb": 1024,
+    "processes": 64,
+    "scratchMb": 64,
+    "timeoutSeconds": 30,
+    "outputBytes": 65536
+  }
+}

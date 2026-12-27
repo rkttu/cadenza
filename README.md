@@ -137,7 +137,7 @@ packaging/
 build/
   Cadenza.Packaging.proj   # traversal project that packs all five SDKs
 samples/                   # canonical example scripts
-.github/workflows/         # CI (pack) and release (pack + push to nuget.org)
+.github/workflows/         # Candidate verification and release workflows
 ```
 
 ## Building locally
@@ -146,14 +146,14 @@ samples/                   # canonical example scripts
 dotnet pack build/Cadenza.Packaging.proj -c Release -o ./artifacts -p:Version=1.0.15-local
 ```
 
-Four `.nupkg` files appear under `./artifacts`. To consume them from a script, add a `nuget.config` next to the script with a `<add key="local" value="…/artifacts" />` source.
+Seven `.nupkg` files appear under `./artifacts`: the five SDKs, `Cadenza.Templates`, and `Cadenza.SdkResolver`. To consume a local build, put that directory in the script's NuGet configuration and pin the script to the version passed to `dotnet pack`. Starters installed from the local template package pin the matching SDK version.
 
 ## Publishing
 
 CI/CD is configured in [.github/workflows/](.github/workflows/):
 
-- [ci.yml](.github/workflows/ci.yml) — runs on every push/PR; packs all SDKs on Linux/macOS/Windows and uploads the Linux artifacts.
-- [release.yml](.github/workflows/release.yml) — runs on `v*` tag push or `workflow_dispatch`; packs and pushes to nuget.org using the `NUGET_API_KEY` repository secret, then creates a GitHub release.
+- [ci.yml](.github/workflows/ci.yml) — packs on Linux, macOS, and Windows. The consumption matrix uses the same seven Linux-built archives with their version, source commit, and hashes. It checks the five SDK entry points, both Agent APIs, template generation, and exact-version resolver behavior. It also records the negative restore tests and unit and integration test results.
+- [release.yml](.github/workflows/release.yml) — a `v*` tag push publishes NuGet packages and creates a GitHub release. A manual run packs the supplied version and publishes to NuGet when its `push` input is enabled.
 
 To cut a release: push a tag like `v1.0.7`, or trigger `release.yml` manually with a version input.
 

@@ -14,4 +14,48 @@
     <NuspecBasePath>$(MSBuildThisFileDirectory)</NuspecBasePath>
     <NuspecProperties>version=$(Version);authors=$(Authors);copyright=$(Copyright);projectUrl=$(PackageProjectUrl);repositoryUrl=$(RepositoryUrl);commit=$(RepositoryCommit)</NuspecProperties>
   </PropertyGroup>
+
+  <UsingTask TaskName="StampTemplateSdkVersion" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Version ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var directive = new Regex(@"^(#:sdk Cadenza(?:\.\w+)?@)\S+", RegexOptions.Multiline);
+        foreach (var file in Files)
+        {
+            var path = file.GetMetadata("FullPath");
+            var source = File.ReadAllText(path);
+            if (directive.Matches(source).Count != 1)
+            {
+                Log.LogError($"Expected one Cadenza SDK directive in {path}.");
+                continue;
+            }
+            File.WriteAllText(path, directive.Replace(source, match => match.Groups[1].Value + Version));
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="StageCadenzaTemplates" BeforeTargets="GenerateNuspec">
+    <PropertyGroup>
+      <_TemplateStage>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)cadenza-templates', '$(MSBuildProjectDirectory)'))/</_TemplateStage>
+      <NuspecProperties>$(NuspecProperties);templateContent=$(_TemplateStage)</NuspecProperties>
+    </PropertyGroup>
+    <ItemGroup>
+      <_TemplateFile Include="$(MSBuildProjectDirectory)/content/**/*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(_TemplateStage)" />
+    <Copy SourceFiles="@(_TemplateFile)"
+          DestinationFiles="@(_TemplateFile->'$(_TemplateStage)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ItemGroup>
+      <_StagedStarter Include="$(_TemplateStage)*/app.cs" />
+    </ItemGroup>
+    <Error Condition="'@(_StagedStarter->Count())' != '5'" Text="Expected five staged Cadenza template starters." />
+    <StampTemplateSdkVersion Files="@(_StagedStarter)" Version="$(Version)" />
+  </Target>
 </Project>

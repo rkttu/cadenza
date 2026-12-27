@@ -38,9 +38,9 @@
 사용자는 스크립트 첫 줄로 변종을 선택 (버전 문자열은 작성 시점의 최신 1.0.x를 가정):
 
 ```csharp
-#:sdk Cadenza@1.0.155           // 콘솔
-#:sdk Cadenza.Worker@1.0.155    // 워커
-#:sdk Cadenza.Web@1.0.155       // 웹
+#:sdk Cadenza@1.0.15           // 콘솔
+#:sdk Cadenza.Worker@1.0.15    // 워커
+#:sdk Cadenza.Web@1.0.15       // 웹
 #:sdk Cadenza.Mcp@1.0.15       // MCP 서버
 #:sdk Cadenza.Agent@1.0.15     // AI 에이전트
 ```
@@ -408,7 +408,7 @@ void Web.UseCors(string policy = "default");
 
 ```csharp
 #!/usr/bin/env dotnet run
-#:sdk Cadenza@1.0.155
+#:sdk Cadenza@1.0.15
 
 foreach (var file in Glob("**/*.md"))
 {
@@ -515,8 +515,8 @@ await Run();
 - **5개 SDK 패키지**: `Cadenza`, `Cadenza.Worker`, `Cadenza.Web` (v1.0.0 / 1.0.1), `Cadenza.Mcp` (1.0.x), `Cadenza.Agent` (1.0.15)
 - §5의 tier 2 모듈 풀세트 + 변종 전용 모듈 (`Worker`, `Web`, `Mcp`, `Agent`)
 - §4의 각 변종 tier 1
-- 변종별 canonical example (`samples/`에 13개 .cs 스크립트)
-- Deployment 매트릭스 CI: 3 OS × 변종 × {default publish, AOT publish — Agent 제외}
+- 변종별 canonical example (`samples/`에 18개 .cs 스크립트)
+- CI 구성은 Windows, Linux, macOS에서 같은 후보 패키지로 SDK 5종의 실행을 검증합니다. 게시와 NativeAOT의 실행 검증은 별도 항목으로 추적합니다. [CI 워크플로](.github/workflows/ci.yml)
 - README per SDK + 공통 "Publishing as a single binary" 가이드 (영문 default, `.ko.md` 자매 파일)
 - **보조 자산**: `Cadenza.Templates` (`dotnet new cadenza-*` 스타터), `Cadenza.SdkResolver` (옵트인, §14), Cadenza skill (AI 어시스턴트 어댑터, §13.4)
 
@@ -607,7 +607,7 @@ await Run();
 
 - 표준 `dotnet pack` + custom `.nuspec`으로 빌드.
 - `Sdk/Sdk.props` 및 `Sdk/Sdk.targets`가 패키지 루트의 `Sdk/` 폴더에 위치해야 함 (MSBuild SDK 규약).
-- CI 매트릭스: GitHub Actions, 3 OS × 3 변종 × {default publish, AOT publish}.
+- CI는 SDK 5종, 템플릿, 리졸버의 후보 패키지 7개를 대조합니다. Windows, Linux, macOS에서 동일 후보를 복원하고 SDK 실행, Templates 생성과 Resolver 위임을 검증하도록 구성합니다. [CI 워크플로](.github/workflows/ci.yml)
 
 ### 11.2 사용자 측 publish 워크플로우
 
@@ -648,7 +648,7 @@ dotnet publish app.cs -r linux-x64 -c Release
 
 ```csharp
 // 패턴 A: 스크립트에 정확한 버전 핀 (canonical)
-#:sdk Cadenza@1.0.155
+#:sdk Cadenza@1.0.15
 ```
 
 ```json
@@ -1283,7 +1283,7 @@ WriteLine("Hello from Cadenza (no version pin)!");
 #:sdk Cadenza.Agent@latest  // 명시적 latest 토큰
 ```
 
-resolver가 설치되어 있지 않으면 두 표현 모두 표준 NuGet resolver에서 거부된다. 정확한 버전(`#:sdk Cadenza@1.0.155`)은 resolver 설치 여부와 무관하게 동작.
+resolver가 설치되어 있지 않으면 두 표현 모두 표준 NuGet resolver에서 거부된다. 정확한 버전(`#:sdk Cadenza@1.0.15`)은 resolver 설치 여부와 무관하게 동작.
 
 #### 14.1.6 Open Decisions
 

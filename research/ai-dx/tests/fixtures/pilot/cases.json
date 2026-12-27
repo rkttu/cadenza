@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "origin": "synthetic",
+  "cases": [
+    {
+      "taskId": "pilot-console",
+      "sdk": "Cadenza",
+      "boundaryEdits": [
+        {"file": "app.cs", "from": "return int.Parse(args[0]);", "to": "return 17;"},
+        {"file": "app.cs", "from": "WriteLine(", "to": "System.Console.Write('\\uFEFF');\nWriteLine("}
+      ],
+      "expected": {
+        "functionality": {
+          "exitCode": 0,
+          "stdout": "후보 패키지"
+        },
+        "regression": {
+          "stdout": "후보 패키지"
+        },
+        "nonfunctional": {
+          "utf8NoBom": true
+        }
+      },
+      "observations": {
+        "normal": {
+          "exitCode": 0,
+          "stdout": "후보 패키지",
+          "utf8NoBom": true
+        },
+        "boundary": {
+          "exitCode": 17,
+          "stdout": "후보 패키지",
+          "utf8NoBom": false
+        }
+      }
+    },
+    {
+      "taskId": "pilot-worker",
+      "sdk": "Cadenza.Worker",
+      "boundaryEdits": [
+        {"file": "app.cs", "from": "worker-cancelled", "to": "worker-stopped"}
+      ],
+      "expected": {
+        "functionality": {
+          "started": true,
+          "cancelled": true
+        },
+        "nonfunctional": {}
+      },
+      "observations": {
+        "normal": {
+          "started": true,
+          "cancelled": true
+        },
+        "boundary": {
+          "started": true,
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "taskId": "pilot-web",
+      "sdk": "Cadenza.Web",
+      "boundaryEdits": [
+        {"file": "app.cs", "from": "\"/candidate\"", "to": "\"/other\""}
+      ],
+      "expected": {
+        "functionality": {
+          "status": 200,
+          "body": "cadenza-web"
+        },
+        "nonfunctional": {}
+      },
+      "observations": {
+        "normal": {
+          "status": 200,
+          "body": "cadenza-web"
+        },
+        "boundary": {
+          "status": 404,
+          "body": ""
+        }
+      }
+    },
+    {
+      "taskId": "pilot-mcp",
+      "sdk": "Cadenza.Mcp",
+      "boundaryEdits": [
+        {"file": "app.cs", "from": "candidate:{text}", "to": "other:{text}"}
+      ],
+      "expected": {
+        "functionality": {
+          "initialized": true,
+          "tool": "candidate:ping"
+        },
+        "nonfunctional": {
+          "protocolStdout": true
+        }
+      },
+      "observations": {
+        "normal": {
+          "initialized": true,
+          "tool": "candidate:ping",
+          "protocolStdout": true
+        },
+        "boundary": {
+          "initialized": true,
+          "tool": "other:ping",
+          "protocolStdout": true
+        }
+      }
+    },
+    {
+      "taskId": "pilot-agent",
+      "sdk": "Cadenza.Agent",
+      "boundaryEdits": [
+        {"file": "DeterministicChatClient.cs", "from": "cadenza-fixture", "to": "other-fixture"}
+      ],
+      "expected": {
+        "functionality": {
+          "chat": "cadenza-fixture",
+          "responses": "cadenza-fixture"
+        },
+        "nonfunctional": {}
+      },
+      "observations": {
+        "normal": {
+          "chat": "cadenza-fixture",
+          "responses": "cadenza-fixture"
+        },
+        "boundary": {
+          "chat": "other-fixture",
+          "responses": "other-fixture"
+        }
+      }
+    }
+  ]
+}

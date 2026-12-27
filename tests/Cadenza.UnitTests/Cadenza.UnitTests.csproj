@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="10.6.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.6.0" />
+    <PackageReference Include="OpenAI" Version="2.10.0" />
+    <PackageReference Include="OllamaSharp" Version="5.4.25" />
+    <Compile Include="../../src/core/Fs.cs;../../src/core/Json.cs" Link="Product/%(Filename)%(Extension)" />
+    <Compile Include="../fixtures/agent/DeterministicChatClient.cs" Link="Fixtures/DeterministicChatClient.cs" />
+    <Compile Include="../../src/agent/*.cs" Link="Product/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

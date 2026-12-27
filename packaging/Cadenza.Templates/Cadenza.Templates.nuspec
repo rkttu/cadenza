@@ -6,7 +6,7 @@
     <title>Cadenza Templates</title>
     <authors>$authors$</authors>
     <owners>$authors$</owners>
-    <description>`dotnet new` project templates for the Cadenza single-file scripting SDK family. Provides starters for all four variants — console (also aliased as just `cadenza`), worker, web (Minimal API), and MCP server — each producing a single `.cs` file ready to `dotnet run`.</description>
+    <description>`dotnet new` project templates for the Cadenza single-file scripting SDK family. Provides starters for all five variants: console (also aliased as `cadenza`), worker, web (Minimal API), MCP server, and AI agent — each producing a single `.cs` file ready to `dotnet run`.</description>
     <summary>Project templates for Cadenza single-file .NET scripts.</summary>
     <projectUrl>$projectUrl$</projectUrl>
     <repository type="git" url="$repositoryUrl$" commit="$commit$" />
@@ -20,7 +20,7 @@
     </packageTypes>
   </metadata>
   <files>
-    <file src="content\**" target="content" />
+    <file src="$templateContent$**" target="content" />
     <file src="README.md" target="" />
     <file src="README.ko.md" target="" />
   </files>
