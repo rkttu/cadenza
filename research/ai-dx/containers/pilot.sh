@@ -63,7 +63,7 @@ cat > /scratch/app/NuGet.Config <<'XML'
 XML
 cd /scratch/app
 [[ ! -e "$NUGET_PACKAGES/${sdk,,}/$version" ]]
-if ! dotnet build app.cs --disable-build-servers -m:1 -v:diag -p:UseSharedCompilation=false \
+if ! dotnet build app.cs --disable-build-servers -v:diag -p:UseSharedCompilation=false -p:BuildInParallel=false \
     -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
     tail -c 8192 /scratch/build.log >&2
     for stat in memory.events memory.peak pids.events; do
