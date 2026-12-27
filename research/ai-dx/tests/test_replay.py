@@ -5,10 +5,11 @@ import tempfile
 import unittest
 
 from cadenza_ai_dx.candidate import CandidateEvidence
-from cadenza_ai_dx.grader import grade_record, replay
+from cadenza_ai_dx.container_pilot import _fields
+from cadenza_ai_dx.grader import grade_pilot_capture, grade_record, replay
 from cadenza_ai_dx.pilot import pilot_sources, verify_pilot_sources
 from cadenza_ai_dx.protocol import Limits, OfflineStudy
-from cadenza_ai_dx.sandbox import container_arguments, require_rootless_limits
+from cadenza_ai_dx.sandbox import container_arguments, require_rootless_limits, require_rootless_podman
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,3 +145,35 @@ class SeparateRecordTests(unittest.TestCase):
         self.observations.write_text(json.dumps(self.record), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "trusted synthetic"):
             grade_record(self.observations, self.rubric)
+
+    def test_capture_requires_clean_matrix_and_keeps_rubric_in_its_own_mode(self):
+        local = CandidateEvidence("c" * 64, "1.0.16-ci.1", "1" * 40, False,
+                                  "local-consumption-verified", ("Linux", "Windows"))
+        with self.assertRaisesRegex(ValueError, "clean three-OS"):
+            grade_pilot_capture(self.observations, self.rubric, local)
+        matrix = CandidateEvidence("c" * 64, "1.0.16-ci.1", "1" * 40, False,
+                                   "matrix-consumption-verified", ("Linux", "Windows", "macOS"))
+        with self.assertRaisesRegex(ValueError, "trusted isolated-pilot"):
+            grade_pilot_capture(self.observations, self.rubric, matrix)
+        for path in (self.observations, self.rubric):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["origin"] = "isolated-pilot"
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(["failed", "passed"], [
+            row.functionality for row in grade_pilot_capture(self.observations, self.rubric, matrix)
+        ])
+
+
+class ContainerCaptureTests(unittest.TestCase):
+    def test_podman_requires_a_rootless_linux_host_with_cgroup_v2(self):
+        host = {"security": {"rootless": True}, "cgroupVersion": "v2", "os": "linux"}
+        require_rootless_podman({"host": host})
+        with self.assertRaisesRegex(ValueError, "rootless Linux"):
+            require_rootless_podman({"host": dict(host, security={"rootless": False})})
+
+    def test_capture_rejects_candidate_substitution(self):
+        digest = "f" * 64
+        output = ("candidate_sha256:" + digest + "\nstdout:77u/YQ==\nexit:MTc=\n").encode()
+        self.assertEqual({"exitCode": 17, "stdout": "a", "utf8NoBom": False}, _fields(output, "Cadenza", digest))
+        with self.assertRaisesRegex(ValueError, "verified candidate SDK"):
+            _fields(output, "Cadenza", "0" * 64)

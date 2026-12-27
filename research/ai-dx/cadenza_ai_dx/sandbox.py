@@ -11,6 +11,13 @@ def require_rootless_limits(info: dict) -> None:
         raise ValueError("A rootless Docker engine with enforced cgroup v2 limits is required.")
 
 
+def require_rootless_podman(info: dict) -> None:
+    host = info.get("host", {})
+    if (host.get("security", {}).get("rootless") is not True or host.get("os") != "linux"
+            or host.get("cgroupVersion") != "v2"):
+        raise ValueError("The pilot requires rootless Linux Podman with cgroup v2.")
+
+
 def container_arguments(image: str, inputs: Path, feed: Path, limits: Limits) -> list[str]:
     """Prepare confinement arguments. Offline replay never starts a container."""
     if not DIGEST_IMAGE.fullmatch(image):
@@ -25,10 +32,12 @@ def container_arguments(image: str, inputs: Path, feed: Path, limits: Limits) ->
         "--cpus", str(limits.cpu), "--memory", f"{limits.memory_mb}m",
         "--memory-swap", f"{limits.memory_mb}m",
         "--pids-limit", str(limits.processes),
-        "--tmpfs", f"/scratch:rw,nosuid,nodev,size={limits.scratch_mb}m,mode=1777",
+        "--tmpfs", f"/scratch:rw,exec,nosuid,nodev,size={limits.scratch_mb}m,mode=1777",
         "--mount", f"type=bind,source={paths[0]},target=/input,readonly",
         "--mount", f"type=bind,source={paths[1]},target=/feed,readonly",
         "--workdir", "/scratch", "--env", "DOTNET_CLI_HOME=/scratch/cli",
-        "--env", "NUGET_PACKAGES=/scratch/packages", "--env", "TMPDIR=/scratch",
+        "--env", "NUGET_PACKAGES=/scratch/packages", "--env", "TMPDIR=/scratch/tmp",
+        "--env", "HOME=/scratch/home", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+        "--env", "DOTNET_NOLOGO=1", "--env", "DOTNET_CLI_UI_LANGUAGE=en-US",
         image,
     ]

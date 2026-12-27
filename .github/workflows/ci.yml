@@ -120,3 +120,44 @@ jobs:
           name: candidate-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/candidate-summary.json
           if-no-files-found: error
+
+  ai-dx:
+    name: verify rootless AI-DX pilot
+    if: github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PILOT_IMAGE: mcr.microsoft.com/dotnet/sdk@sha256:18f02aea0d72255a99c7477c33cd4455edc1aa2bc610ac60278fe56d0880d9ca
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/summary
+      - name: Verify offline grading, ledger and provenance
+        working-directory: research/ai-dx
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Run five fixed pilot pairs without network access
+        working-directory: research/ai-dx
+        run: |
+          python3 -B -m cadenza_ai_dx.container_pilot \
+            --repo "$GITHUB_WORKSPACE" \
+            --candidate "$GITHUB_WORKSPACE/artifacts/candidate" \
+            --summary "$GITHUB_WORKSPACE/artifacts/summary/candidate-summary.json" \
+            --image "$PILOT_IMAGE" \
+            --output "$GITHUB_WORKSPACE/artifacts/ai-dx-pilot.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-dx-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/ai-dx-pilot.json
+          if-no-files-found: error

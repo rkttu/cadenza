@@ -29,7 +29,7 @@ def _matches(expected: dict, observed: dict) -> bool:
 
 def _grade(
     task_id: str, observation_id: str, required: dict, fields: dict, candidate: CandidateEvidence | None,
-    snapshot_sha256: str | None = None,
+    snapshot_sha256: str | None = None, origin: str = "synthetic",
 ) -> OfflineGrade:
     if (not isinstance(required, dict) or not isinstance(required.get("functionality"), dict)
             or not required["functionality"] or not isinstance(fields, dict) or set(required) - set(CATEGORIES)):
@@ -45,7 +45,7 @@ def _grade(
             outcomes.append("passed" if _matches(constraints, fields) else "failed")
     return OfflineGrade(
         task_id, observation_id, candidate.sdk_verification_id if candidate else None,
-        candidate.status if candidate else "unverified", "synthetic", *outcomes, snapshot_sha256,
+        candidate.status if candidate else "unverified", origin, *outcomes, snapshot_sha256,
     )
 
 
@@ -86,6 +86,18 @@ def replay(path: Path, candidate: CandidateEvidence | None = None) -> list[Offli
 def grade_record(observations_path: Path, rubric_path: Path,
                  candidate: CandidateEvidence | None = None) -> list[OfflineGrade]:
     """Grade trusted synthetic observations with a rubric kept outside the observation tree."""
+    return _grade_record(observations_path, rubric_path, candidate, "synthetic")
+
+
+def grade_pilot_capture(observations_path: Path, rubric_path: Path, candidate: CandidateEvidence) -> list[OfflineGrade]:
+    """Grade a capture from the CI-owned container collector using the same host-side rules."""
+    if candidate.status != "matrix-consumption-verified" or candidate.working_tree_dirty:
+        raise ValueError("Isolated pilot capture requires the clean three-OS candidate.")
+    return _grade_record(observations_path, rubric_path, candidate, "isolated-pilot")
+
+
+def _grade_record(observations_path: Path, rubric_path: Path, candidate: CandidateEvidence | None,
+                  origin: str) -> list[OfflineGrade]:
     observations_path = observations_path.resolve(strict=True)
     rubric_path = rubric_path.resolve(strict=True)
     if (rubric_path.is_relative_to(observations_path.parent)
@@ -95,8 +107,8 @@ def grade_record(observations_path: Path, rubric_path: Path,
     record = read_json(observations_path)
     rubric = read_json(rubric_path)
     for data in (record, rubric):
-        if type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1 or data.get("origin") != "synthetic":
-            raise ValueError("Only trusted synthetic grading records are supported offline.")
+        if type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1 or data.get("origin") != origin:
+            raise ValueError(f"Only trusted {origin} grading records are accepted in this mode.")
     task_id = record.get("taskId")
     if not _is_pilot_id(task_id) or rubric.get("taskId") != task_id:
         raise ValueError("Mismatched pilot task identity.")
@@ -109,5 +121,5 @@ def grade_record(observations_path: Path, rubric_path: Path,
         digest = snapshot.get("sha256") if isinstance(snapshot, dict) else None
         if not isinstance(digest, str) or not SHA256.fullmatch(digest):
             raise ValueError("Missing or invalid snapshot hash.")
-        result.append(_grade(task_id, stage, rubric.get("expected"), snapshot.get("fields"), candidate, digest))
+        result.append(_grade(task_id, stage, rubric.get("expected"), snapshot.get("fields"), candidate, digest, origin))
     return result
