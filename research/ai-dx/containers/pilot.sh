@@ -22,6 +22,8 @@ if [[ $mode == probe ]]; then
     [[ $(cat /sys/fs/cgroup/pids.max) == "$processes" ]]
     [[ $(df -B1 --output=size /scratch | tail -1 | tr -d ' ') == "$scratch" ]]
     [[ $(df -B1 --output=size /tmp | tail -1 | tr -d ' ') == 67108864 ]]
+    shm=$(df -B1 --output=size /dev/shm | tail -1 | tr -d ' ')
+    (( shm > 0 && shm <= 67108864 ))
     for mount in / /input /feed; do
         awk -v mount="$mount" '$2 == mount && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/mounts
     done
@@ -40,7 +42,7 @@ fi
 sdk=$2
 version=$3
 input=${4:-}
-ulimit -f 32768
+# The mounted filesystems bound file sizes. RLIMIT_FSIZE also clips .NET's sparse JIT backing file.
 ulimit -c 0
 mkdir -p /scratch/app "$TMPDIR" "$HOME"
 mkdir -p "$NUGET_PACKAGES"

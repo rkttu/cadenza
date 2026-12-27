@@ -32,6 +32,7 @@ def container_arguments(image: str, inputs: Path, feed: Path, limits: Limits) ->
         "--cpus", str(limits.cpu), "--memory", f"{limits.memory_mb}m",
         "--memory-swap", f"{limits.memory_mb}m",
         "--pids-limit", str(limits.processes),
+        "--shm-size", "64m",
         "--tmpfs", f"/scratch:rw,exec,nosuid,nodev,size={limits.scratch_mb}m,mode=1777",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
         "--mount", f"type=bind,source={paths[0]},target=/input,readonly",
