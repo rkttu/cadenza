@@ -1,6 +1,6 @@
 # 1.0.16 작업 목록 후보 패키지 실행 검증
 
-- **상태** 로컬 후보 검증 및 CI 구성 완료, 세 OS 최종 대조 대기
+- **상태** 1.0.16 후보의 세 OS 검증 완료
 - **입력** [기준선 명세](./spec.md), [1.0.16 구현 계획](./plan.md), [Spec Kit 작업 목록 템플릿](https://github.com/github/spec-kit/blob/main/templates/tasks-template.md)
 - **대상** `US-001`, `FR-001`, `FR-002`, `FR-003`, `SC-001`
 
@@ -55,7 +55,7 @@
 - [x] T021 [P] [US-001] 루트 `spec.md`에서 `1.0.155` 예시와 기존 배포 CI 설명을 현재 버전 및 실제 실행 범위와 맞춥니다. `specs/001-cadenza-baseline/spec.md`는 구현 전 조사 근거로 보존합니다. 선행 T019. `FR-003`
 - [x] T022 [P] [US-001] `skills/cadenza/SKILL.md`, `AGENTS.md`, `CONVENTIONS.md`, `.claude/skills/cadenza/SKILL.md`, `.github/copilot-instructions.md`, `.continue/rules/cadenza.md`, `.cursor/rules/cadenza.mdc`의 버전 안내와 명세, 샘플, 위키 링크를 대조하고 차이가 있는 곳만 정비합니다. 선행 T019. `FR-003`
 - [x] T023 [US-001] `tests/Cadenza.PackageTests/DocumentationTests.cs`를 신설해 한영 README의 패키지 수, 루트 명세의 버전 오기, 기준 스킬과 어댑터의 저장소 링크를 대조합니다. 외부 문서 링크는 별도 검토 결과를 기록합니다. 선행 T020, T021, T022. `FR-003`
-- [ ] T024 [US-001] `.github/workflows/ci.yml` 실행 결과와 `build/Test-CandidateEvidence.ps1`의 최종 집계로 7개 산출물, 15개 SDK 조합, Agent API 6건, 보조 패키지, 단위 및 통합 테스트, 문서 검증을 대조합니다. 단계별 산출물과 실패 기록의 접근 경로를 남깁니다. 선행 T019, T023. `FR-001`, `FR-002`, `FR-003`, `SC-001`
+- [x] T024 [US-001] `.github/workflows/ci.yml` 실행 결과와 `build/Test-CandidateEvidence.ps1`의 최종 집계로 7개 산출물, 15개 SDK 조합, Agent API 6건, 보조 패키지, 단위 및 통합 테스트, 문서 검증을 대조합니다. 단계별 산출물과 실패 기록의 접근 경로를 남깁니다. 선행 T019, T023. `FR-001`, `FR-002`, `FR-003`, `SC-001`
 
 **완료 기준** 한영 설명이 확인한 후보와 CI의 시험 범위에 일치하며, 최종 증거 집계가 `SC-001`과 대조됩니다. 공개 패키지 게시와 GitHub 릴리스 생성은 이 작업 목록에 포함하지 않습니다. [기준선 성공 조건](./spec.md#L156)
 
@@ -80,4 +80,10 @@ Linux에서도 별도로 일곱 패키지를 빌드해 `artifacts/candidate-linu
 
 T019의 워크플로 연결은 actionlint 1.7.11로 검사했습니다. T023에서 저장소 내부 링크는 문서 테스트로 대조하고 수정한 외부 위키 링크는 별도로 확인했습니다. [편집기 설정](https://github.com/rkttu/cadenza/wiki/Editor-Setup), [문제 해결](https://github.com/rkttu/cadenza/wiki/Troubleshooting), [단일 바이너리 배포](https://github.com/rkttu/cadenza/wiki/Deployment-Single-Binary)
 
-macOS와 GitHub Actions 실제 실행은 T024에 남겨 둡니다. 기본 집계 명령에서 macOS 증거가 없으면 전체 행렬 확인을 실패 처리합니다. `SC-001` 완료에는 세 OS의 SDK 조합 15개, Agent API 6건과 같은 후보의 CI 증거가 필요합니다.
+로컬 실행에서는 macOS 증거를 수집하지 않았습니다. 기본 집계 명령은 macOS 실행 결과가 빠지면 전체 행렬 확인을 실패 처리합니다.
+
+## 세 OS의 동일 후보 검증 결과
+
+`validation/cadenza-1.0.16`의 `bf8d0adda4e73428058095625277a91d088ef8ba`에서 GitHub Actions가 Linux에서 만든 후보 `1.0.16-ci.52110654750.1`의 패키지 7개를 세 OS에서 검증했습니다. 내려받은 manifest, 패키지, 개별 검증 기록과 TRX를 재집계해 각 OS에서 단위 테스트 4개와 패키지 및 문서 테스트 14개, 총 SDK 조합 15개와 Agent API 6건을 확인했습니다. [원격 검증과 산출물](https://github.com/rkttu/cadenza/actions/runs/52110654750)
+
+같은 실행의 AI-DX 검증도 후보의 manifest 해시와 전체 커밋을 대조했습니다. 연구 판정은 [AI-DX 작업 목록](../002-cadenza-ai-dx/tasks.md#원격-격리-실행과-후보-증거의-대조)에 기록했습니다.
