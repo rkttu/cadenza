@@ -141,6 +141,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact-id }}
           path: artifacts
+          merge-multiple: true
 
       - name: Authenticate to NuGet with OIDC
         id: nuget-login
@@ -171,6 +172,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact-id }}
           path: artifacts
+          merge-multiple: true
 
       - name: Create GitHub release
         env:
