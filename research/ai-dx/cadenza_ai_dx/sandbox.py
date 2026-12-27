@@ -33,11 +33,13 @@ def container_arguments(image: str, inputs: Path, feed: Path, limits: Limits) ->
         "--memory-swap", f"{limits.memory_mb}m",
         "--pids-limit", str(limits.processes),
         "--tmpfs", f"/scratch:rw,exec,nosuid,nodev,size={limits.scratch_mb}m,mode=1777",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
         "--mount", f"type=bind,source={paths[0]},target=/input,readonly",
         "--mount", f"type=bind,source={paths[1]},target=/feed,readonly",
         "--workdir", "/scratch", "--env", "DOTNET_CLI_HOME=/scratch/cli",
         "--env", "NUGET_PACKAGES=/scratch/packages", "--env", "TMPDIR=/scratch/tmp",
         "--env", "HOME=/scratch/home", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
         "--env", "DOTNET_NOLOGO=1", "--env", "DOTNET_CLI_UI_LANGUAGE=en-US",
+        "--env", "DOTNET_EnableDiagnostics=0", "--env", f"DOTNET_PROCESSOR_COUNT={limits.cpu}",
         image,
     ]

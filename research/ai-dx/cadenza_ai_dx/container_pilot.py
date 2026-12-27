@@ -275,7 +275,7 @@ def run_pilot(repo: Path, candidate_directory: Path, summary_path: Path, image: 
                             "package_sha256": packages[sdk],
                             "initial": asdict(initial), "final": asdict(final)})
     return {"schema_version": 1, "candidate": asdict(candidate), "image": image, "runtime": container_version,
-            "limits": asdict(PILOT_LIMITS),
+            "limits": dict(asdict(PILOT_LIMITS), system_tmp_mb=64),
             "run_id": manifest["runId"], "run_attempt": manifest["runAttempt"], "controls": controls,
             "offline_feed_archives": len(feed_manifest), "verified_dependency_seed_archives": len(feed_manifest) - len(packages),
             "offline_feed_sha256": hashlib.sha256(json.dumps(feed_manifest, separators=(",", ":")).encode()).hexdigest(),

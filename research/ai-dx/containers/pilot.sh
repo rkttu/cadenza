@@ -21,6 +21,7 @@ if [[ $mode == probe ]]; then
     [[ $(cat /sys/fs/cgroup/memory.swap.max) == 0 ]]
     [[ $(cat /sys/fs/cgroup/pids.max) == "$processes" ]]
     [[ $(df -B1 --output=size /scratch | tail -1 | tr -d ' ') == "$scratch" ]]
+    [[ $(df -B1 --output=size /tmp | tail -1 | tr -d ' ') == 67108864 ]]
     for mount in / /input /feed; do
         awk -v mount="$mount" '$2 == mount && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/mounts
     done
@@ -62,12 +63,14 @@ cat > /scratch/app/NuGet.Config <<'XML'
 XML
 cd /scratch/app
 [[ ! -e "$NUGET_PACKAGES/${sdk,,}/$version" ]]
-if ! dotnet build app.cs --disable-build-servers -v:diag -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
+if ! dotnet build app.cs --disable-build-servers -m:1 -v:diag -p:UseSharedCompilation=false \
+    -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
     tail -c 8192 /scratch/build.log >&2
-    for stat in memory.events pids.events; do
+    for stat in memory.events memory.peak pids.events; do
         printf '%s\n' "$stat" >&2
         cat "/sys/fs/cgroup/$stat" >&2
     done
+    df -h /scratch /tmp /dev/shm >&2
     exit 1
 fi
 installed="$NUGET_PACKAGES/${sdk,,}/$version"
