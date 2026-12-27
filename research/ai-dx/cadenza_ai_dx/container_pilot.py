@@ -23,8 +23,10 @@ from .protocol import DIGEST_IMAGE, Limits, digest_file, read_json
 from .sandbox import container_arguments, require_rootless_podman
 
 
-PILOT_LIMITS = Limits(cpu=2, memory_mb=1536, processes=128, scratch_mb=512,
+PILOT_LIMITS = Limits(cpu=2, memory_mb=2048, processes=192, scratch_mb=512,
                      timeout_seconds=120, output_bytes=65536)
+# These are execution pilots, so restore only the dependencies needed to run the apps.
+EXECUTION_PROPERTIES = {"PublishSingleFile": "false", "PublishReadyToRun": "false", "SelfContained": "false"}
 
 
 class PilotLimitError(ValueError):
@@ -66,9 +68,10 @@ def _run(inputs: Path, feed: Path, image: str, entrypoint: str, command: list[st
          limits: Limits = PILOT_LIMITS) -> bytes:
     flags = container_arguments(image, inputs, feed, limits)
     name = "cadenza-pilot-" + uuid.uuid4().hex
+    properties = [item for key, value in EXECUTION_PROPERTIES.items() for item in ("--env", f"{key}={value}")]
     args = ["podman", "run", "--name", name, "--rm", "--log-driver=none",
             "--read-only-tmpfs=false", "--userns=keep-id:uid=65532,gid=65532",
-            "--entrypoint", entrypoint, *flags, *command]
+            "--entrypoint", entrypoint, *properties, *flags, *command]
     try:
         stdout, _ = _capture(args, limits.timeout_seconds, limits.output_bytes)
         return stdout
@@ -120,7 +123,8 @@ def _prepare_feed(root: Path, candidate: Path, repo: Path, pairs: list[dict]) ->
     ET.ElementTree(config).write(resolve / "NuGet.Config", encoding="utf-8")
     shutil.copyfile(repo / "global.json", resolve / "global.json")
     cache = root / "restore-cache"
-    env = dict(os.environ, NUGET_PACKAGES=str(cache), NUGET_HTTP_CACHE_PATH=str(root / "restore-http"))
+    env = dict(os.environ, **EXECUTION_PROPERTIES, NUGET_PACKAGES=str(cache),
+               NUGET_HTTP_CACHE_PATH=str(root / "restore-http"))
     for pair in pairs:
         folder = resolve / pair["task_id"]
         folder.mkdir()
@@ -128,7 +132,7 @@ def _prepare_feed(root: Path, candidate: Path, repo: Path, pairs: list[dict]) ->
             (folder / filename).write_text(source, encoding="utf-8")
         # Only the trusted, checked-in normal fixtures participate in feed preparation.
         subprocess.run(["dotnet", "build", str(folder / "app.cs"), "--disable-build-servers",
-                        "-p:NuGetAudit=false", "--verbosity", "quiet"],
+                        "-p:NuGetAudit=false", "-p:RestoreDisableParallel=true", "--verbosity", "quiet"],
                        cwd=folder, env=env, check=True, timeout=180)
     for archive in sorted(cache.rglob("*.nupkg")):
         if not archive.name.lower().startswith("cadenza."):

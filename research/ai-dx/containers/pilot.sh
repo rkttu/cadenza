@@ -20,6 +20,9 @@ if [[ $mode == probe ]]; then
     [[ $(cat /sys/fs/cgroup/memory.swap.max) == 0 ]]
     [[ $(cat /sys/fs/cgroup/pids.max) == "$processes" ]]
     [[ $(df -B1 --output=size /scratch | tail -1 | tr -d ' ') == "$scratch" ]]
+    for mount in / /input /feed; do
+        awk -v mount="$mount" '$2 == mount && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/mounts
+    done
     [[ ! -e "$private_path" && ! -e /run/user/1001/podman/podman.sock && ! -e /var/run/docker.sock ]]
     if touch /input/write /feed/write 2>/dev/null; then exit 1; fi
     [[ ! -e /input/write && ! -e /feed/write ]]
@@ -36,6 +39,7 @@ sdk=$2
 version=$3
 input=${4:-}
 ulimit -f 32768
+ulimit -c 0
 mkdir -p /scratch/app "$TMPDIR" "$HOME"
 cp /input/*.cs /scratch/app/
 cp /input/global.json /scratch/app/
@@ -46,8 +50,12 @@ cat > /scratch/app/NuGet.Config <<'XML'
 </configuration>
 XML
 cd /scratch/app
-if ! dotnet build app.cs --disable-build-servers -v:diag -p:NuGetAudit=false >/scratch/build.log 2>&1; then
+if ! dotnet build app.cs --disable-build-servers -v:diag -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
     tail -c 8192 /scratch/build.log >&2
+    for stat in memory.events pids.events; do
+        printf '%s\n' "$stat" >&2
+        cat "/sys/fs/cgroup/$stat" >&2
+    done
     exit 1
 fi
 installed="$NUGET_PACKAGES/${sdk,,}/$version"
