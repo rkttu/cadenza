@@ -231,6 +231,7 @@ def run_pilot(repo: Path, candidate_directory: Path, summary_path: Path, image: 
         canary.write_text(secrets.token_hex(24), encoding="ascii")
         feed = _prepare_feed(root, candidate_directory, repo, pairs)
         controls = _control(inputs, feed, image, canary)
+        print(f"{container_version}: confinement and negative resource controls passed.", flush=True)
         feed_manifest = [(file.name, digest_file(file)) for file in sorted(feed.glob("*.nupkg"))]
 
         for pair, snapshot, task in zip(pairs, snapshots, tasks, strict=True):
@@ -257,8 +258,11 @@ def run_pilot(repo: Path, candidate_directory: Path, summary_path: Path, image: 
                     shutil.copyfile(repo / "global.json", trial / "global.json")
                     for filename, source in pair[label].items():
                         (trial / filename).write_text(source, encoding="utf-8")
-                    output = _run(trial, feed, image, "/bin/bash",
-                                  ["/input/pilot.sh", mode, sdk, candidate.version, input_value])
+                    try:
+                        output = _run(trial, feed, image, "/bin/bash",
+                                      ["/input/pilot.sh", mode, sdk, candidate.version, input_value])
+                    except ValueError as error:
+                        raise ValueError(f"{task_id} / {stage}: {error}") from error
                 observations[stage] = {"sha256": snapshot[f"{label}_sha256"],
                                        "fields": _fields(output, sdk, packages[sdk])}
 

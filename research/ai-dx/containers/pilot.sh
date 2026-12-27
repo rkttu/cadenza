@@ -63,16 +63,20 @@ cat > /scratch/app/NuGet.Config <<'XML'
 XML
 cd /scratch/app
 [[ ! -e "$NUGET_PACKAGES/${sdk,,}/$version" ]]
-if ! dotnet build app.cs --disable-build-servers -v:diag -p:UseSharedCompilation=false -p:BuildInParallel=false \
-    -p:NuGetAudit=false -p:RestoreDisableParallel=true >/scratch/build.log 2>&1; then
-    tail -c 8192 /scratch/build.log >&2
+build_failure() {
+    tail -c 8192 "$1" >&2
     for stat in memory.events memory.peak pids.events; do
         printf '%s\n' "$stat" >&2
         cat "/sys/fs/cgroup/$stat" >&2
     done
     df -h /scratch /tmp /dev/shm >&2
+    ulimit -a >&2
     exit 1
-fi
+}
+dotnet restore app.cs --disable-build-servers --disable-parallel -v:diag \
+    -p:NuGetAudit=false >/scratch/restore.log 2>&1 || build_failure /scratch/restore.log
+dotnet build app.cs --no-restore --disable-build-servers -v:diag \
+    -p:UseSharedCompilation=false -p:BuildInParallel=false >/scratch/build.log 2>&1 || build_failure /scratch/build.log
 installed="$NUGET_PACKAGES/${sdk,,}/$version"
 props="$installed/Sdk/Sdk.props"
 test -f "$props"
