@@ -14,7 +14,12 @@ on:
         description: 'Push to nuget.org'
         required: false
         type: boolean
-        default: true
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: cadenza-release-${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
 
 env:
   DOTNET_NOLOGO: true
@@ -22,64 +27,117 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  release:
-    name: pack & publish
+  pack:
+    if: >-
+      github.repository == 'rkttu/cadenza' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+      publish: ${{ steps.source.outputs.publish }}
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve and verify release source
+        id: source
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_PUSH: ${{ inputs.push }}
+        run: |
+          publish=false
+          expected_commit="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            publish=true
+          else
+            VERSION="$REQUESTED_VERSION"
+            if [[ "$REQUESTED_PUSH" == true ]]; then
+              if [[ "$VERSION" != 1.0.16 ]]; then
+                echo 'Manual publishing is reserved for the verified v1.0.16 recovery.' >&2
+                exit 1
+              fi
+              expected_commit=22ee9f4df9f26c5dcd80718de265c6637cf45d60
+              publish=true
+            fi
+          fi
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo 'Expected a NuGet version with three numeric components and an optional prerelease suffix.' >&2
+            exit 1
+          fi
+          if [[ "$publish" == true ]]; then
+            commit=$(git rev-parse --verify "refs/tags/v${VERSION}^{commit}")
+            if [[ "$commit" != "$expected_commit" ]] || ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+              echo 'The release tag must match the expected source commit on main.' >&2
+              exit 1
+            fi
+            git checkout --detach "$commit"
+          else
+            commit=$(git rev-parse --verify HEAD)
+          fi
+          printf 'version=%s\ncommit=%s\npublish=%s\n' "$VERSION" "$commit" "$publish" >> "$GITHUB_OUTPUT"
+          printf 'Resolved version %s at %s (publish=%s)\n' "$VERSION" "$commit" "$publish"
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
-      - name: Resolve version
-        id: ver
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="${{ inputs.version }}"
-          else
-            # strip leading 'v'
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          fi
-          if [[ -z "$VERSION" ]]; then
-            echo "Could not resolve version" >&2
-            exit 1
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: ${VERSION}"
-
       - name: Pack all SDKs
         run: |
           dotnet pack build/Cadenza.Packaging.proj \
             -c Release \
             -o ./artifacts \
-            -p:Version="${{ steps.ver.outputs.version }}" \
-            -p:RepositoryCommit="${GITHUB_SHA}"
+            -p:Version="${{ steps.source.outputs.version }}" \
+            -p:RepositoryCommit="${{ steps.source.outputs.commit }}"
 
-      - name: List artifacts
-        run: ls -la ./artifacts
+      - name: Verify all seven packages
+        shell: pwsh
+        run: >-
+          ./build/New-CandidateManifest.ps1 -PackageDirectory artifacts
+          -Version '${{ steps.source.outputs.version }}' -Commit '${{ steps.source.outputs.commit }}'
+          -RunId $env:GITHUB_RUN_ID -RunAttempt $env:GITHUB_RUN_ATTEMPT
 
       - name: Upload nupkgs
+        id: artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nupkgs-${{ steps.ver.outputs.version }}
+          name: nupkgs-${{ steps.source.outputs.version }}
           path: ./artifacts/*.nupkg
           if-no-files-found: error
 
+  publish-nuget:
+    needs: pack
+    if: needs.pack.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact-id }}
+          path: artifacts
+
+      - name: Authenticate to NuGet with OIDC
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: rkttu
+
       - name: Push to nuget.org
-        if: github.event_name == 'push' || inputs.push == true
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           if [[ -z "${NUGET_API_KEY}" ]]; then
-            echo "NUGET_API_KEY secret is not set; skipping push." >&2
+            echo 'NuGet login did not return a publishing key.' >&2
             exit 1
           fi
           dotnet nuget push ./artifacts/*.nupkg \
@@ -87,12 +145,39 @@ jobs:
             --api-key "${NUGET_API_KEY}" \
             --skip-duplicate
 
+  publish-release:
+    needs: [pack, publish-nuget]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact-id }}
+          path: artifacts
+
       - name: Create GitHub release
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.pack.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.pack.outputs.commit }}
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" \
+          tag="v${VERSION}"
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")
+          target=$(jq -r '.object.sha' <<< "$ref")
+          type=$(jq -r '.object.type' <<< "$ref")
+          if [[ "$type" == tag ]]; then
+            ref=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$target")
+            target=$(jq -r '.object.sha' <<< "$ref")
+            type=$(jq -r '.object.type' <<< "$ref")
+          fi
+          if [[ "$type" != commit || "$target" != "$EXPECTED_COMMIT" ]]; then
+            echo 'Release tag does not point to the packaged commit.' >&2
+            exit 1
+          fi
+          release_flags=()
+          if [[ "$VERSION" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
             ./artifacts/*.nupkg \
-            --title "Cadenza v${{ steps.ver.outputs.version }}" \
-            --generate-notes
+            --title "Cadenza $tag" \
+            --generate-notes "${release_flags[@]}"
