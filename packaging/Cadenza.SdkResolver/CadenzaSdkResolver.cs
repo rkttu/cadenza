@@ -5,6 +5,8 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
+using System.Xml.Linq;
 using Microsoft.Build.Framework;
 
 namespace Cadenza.SdkResolver;
@@ -33,7 +35,19 @@ public sealed class CadenzaSdkResolver : Microsoft.Build.Framework.SdkResolver
     // versions by returning null.
     public override int Priority => 4500;
 
-    private static readonly HttpClient _http = CreateHttp();
+    private const string PublicFeed = "https://api.nuget.org/v3/index.json";
+    private const string FlatContainer = "https://api.nuget.org/v3-flatcontainer/";
+    private static readonly HttpClient PublicClient = CreateHttp();
+    private readonly HttpClient _http;
+    private readonly string? _packagesRoot;
+
+    public CadenzaSdkResolver() : this(PublicClient, null) { }
+
+    internal CadenzaSdkResolver(HttpClient http, string? packagesRoot)
+    {
+        _http = http;
+        _packagesRoot = packagesRoot;
+    }
 
     private static HttpClient CreateHttp()
     {
@@ -45,7 +59,8 @@ public sealed class CadenzaSdkResolver : Microsoft.Build.Framework.SdkResolver
     public override SdkResult? Resolve(SdkReference sdkReference, SdkResolverContext resolverContext, SdkResultFactory factory)
     {
         var name = sdkReference.Name;
-        if (!IsCadenzaSdk(name)) return null;
+        if (!IsCadenzaSdk(name) || !name.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_'))
+            return null;
 
         var requested = sdkReference.Version;
         if (HasConcreteVersion(requested)) return null;
@@ -56,16 +71,14 @@ public sealed class CadenzaSdkResolver : Microsoft.Build.Framework.SdkResolver
             if (resolved is null)
                 return factory.IndicateFailure(new[] { $"Cadenza.SdkResolver: could not query nuget.org for '{name}' latest version." });
 
-            var sdkPath = EnsurePackageOnDisk(name, resolved);
-            if (sdkPath is null)
-                return factory.IndicateFailure(new[] { $"Cadenza.SdkResolver: failed to download '{name}@{resolved}' from nuget.org." });
-
-            resolverContext.Logger?.LogMessage($"Cadenza.SdkResolver resolved {name} -> {resolved}", MessageImportance.Low);
+            var (sdkPath, source) = EnsurePackageOnDisk(name, resolved);
+            resolverContext.Logger?.LogMessage($"Cadenza.SdkResolver resolved {name} -> {resolved} ({source})", MessageImportance.Low);
             return factory.IndicateSuccess(sdkPath, resolved);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or
+            UnauthorizedAccessException or JsonException or System.Xml.XmlException)
         {
-            return factory.IndicateFailure(new[] { $"Cadenza.SdkResolver: unexpected error resolving '{name}': {ex.GetType().Name}: {ex.Message}" });
+            return factory.IndicateFailure(new[] { $"Cadenza.SdkResolver: could not resolve '{name}' from nuget.org ({ex.GetType().Name}): {ex.Message}" });
         }
     }
 
@@ -82,12 +95,13 @@ public sealed class CadenzaSdkResolver : Microsoft.Build.Framework.SdkResolver
 
     // ─── nuget.org queries via the v3 flat container ──────────────────────
 
-    private static string? ResolveLatestStable(string packageId)
+    private string? ResolveLatestStable(string packageId)
     {
         var idLower = packageId.ToLowerInvariant();
-        var url = $"https://api.nuget.org/v3-flatcontainer/{idLower}/index.json";
-        using var stream = _http.GetStreamAsync(url).GetAwaiter().GetResult();
-        var index = JsonSerializer.Deserialize(stream, VersionIndexJsonCtx.Default.VersionIndex);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var stream = _http.GetStreamAsync($"{FlatContainer}{idLower}/index.json", timeout.Token).GetAwaiter().GetResult();
+        var index = JsonSerializer.DeserializeAsync(stream, VersionIndexJsonCtx.Default.VersionIndex, timeout.Token)
+            .AsTask().GetAwaiter().GetResult();
         if (index?.Versions is null || index.Versions.Length == 0) return null;
 
         return index.Versions
@@ -108,34 +122,80 @@ public sealed class CadenzaSdkResolver : Microsoft.Build.Framework.SdkResolver
 
     // ─── unpack into the user's global packages folder ────────────────────
 
-    private static string? EnsurePackageOnDisk(string packageId, string version)
+    private (string Path, string Source) EnsurePackageOnDisk(string packageId, string version)
     {
-        var globalPackages = GetGlobalPackagesFolder();
+        var globalPackages = _packagesRoot ?? GetGlobalPackagesFolder();
         var idLower = packageId.ToLowerInvariant();
-        var packageDir = Path.Combine(globalPackages, idLower, version);
+        var shared = Path.Combine(globalPackages, idLower, version);
+        if (HasSdk(shared) && ComesFromPublicFeed(shared) && HasMatchingNuspec(shared, packageId, version))
+            return (Path.Combine(shared, "Sdk"), "NuGet.org package cache");
+
+        // Publish alias downloads separately so a partially written directory cannot satisfy a NuGet restore.
+        var parent = Directory.CreateDirectory(Path.Combine(globalPackages, ".cadenza-sdk-resolver", idLower)).FullName;
+        var packageDir = Path.Combine(parent, version);
         var sdkDir = Path.Combine(packageDir, "Sdk");
+        if (HasSdk(packageDir) && HasMatchingNuspec(packageDir, packageId, version))
+            return (sdkDir, "Resolver cache");
 
-        if (File.Exists(Path.Combine(sdkDir, "Sdk.props")))
-            return sdkDir;
-
-        var url = $"https://api.nuget.org/v3-flatcontainer/{idLower}/{version}/{idLower}.{version}.nupkg";
-        var tmpFile = Path.Combine(Path.GetTempPath(), $"cadenza-resolver-{Guid.NewGuid():N}.nupkg");
+        var stage = Directory.CreateDirectory(Path.Combine(parent, $".staging-{Guid.NewGuid():N}")).FullName;
+        var archive = Path.Combine(stage, "download.nupkg");
+        var unpacked = Path.Combine(stage, "package");
 
         try
         {
-            using (var src = _http.GetStreamAsync(url).GetAwaiter().GetResult())
-            using (var dst = File.Create(tmpFile))
-                src.CopyTo(dst);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var url = $"{FlatContainer}{idLower}/{version}/{idLower}.{version}.nupkg";
+            using (var src = _http.GetStreamAsync(url, timeout.Token).GetAwaiter().GetResult())
+            using (var dst = File.Create(archive))
+                src.CopyToAsync(dst, timeout.Token).GetAwaiter().GetResult();
 
-            Directory.CreateDirectory(packageDir);
-            ZipFile.ExtractToDirectory(tmpFile, packageDir, overwriteFiles: true);
-
-            return File.Exists(Path.Combine(sdkDir, "Sdk.props")) ? sdkDir : null;
+            ZipFile.ExtractToDirectory(archive, unpacked);
+            if (!HasSdk(unpacked) || !HasMatchingNuspec(unpacked, packageId, version))
+                throw new InvalidDataException($"The package '{packageId}@{version}' has unexpected metadata or SDK files.");
+            File.Move(archive, Path.Combine(unpacked, $"{idLower}.{version}.nupkg"));
+            try { Directory.Move(unpacked, packageDir); }
+            catch (IOException) when (HasSdk(packageDir) && HasMatchingNuspec(packageDir, packageId, version))
+            {
+                return (sdkDir, "Resolver cache");
+            }
+            return (sdkDir, "nuget.org flat container");
         }
         finally
         {
-            try { File.Delete(tmpFile); } catch { }
+            Directory.Delete(stage, recursive: true);
         }
+    }
+
+    private static bool HasSdk(string folder) =>
+        File.Exists(Path.Combine(folder, "Sdk", "Sdk.props")) && File.Exists(Path.Combine(folder, "Sdk", "Sdk.targets"));
+
+    private static bool HasMatchingNuspec(string folder, string id, string version)
+    {
+        var files = Directory.EnumerateFiles(folder, "*.nuspec").Take(2).ToArray();
+        if (files.Length != 1) return false;
+        try
+        {
+            var root = XDocument.Load(files[0]).Root;
+            var ns = root?.Name.Namespace ?? XNamespace.None;
+            var metadata = root?.Element(ns + "metadata");
+            return string.Equals(metadata?.Element(ns + "id")?.Value, id, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(metadata?.Element(ns + "version")?.Value, version, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (System.Xml.XmlException) { return false; }
+    }
+
+    private static bool ComesFromPublicFeed(string folder)
+    {
+        var path = Path.Combine(folder, ".nupkg.metadata");
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var metadata = JsonDocument.Parse(stream);
+            return metadata.RootElement.ValueKind == JsonValueKind.Object && metadata.RootElement.TryGetProperty("source", out var source) &&
+                source.ValueKind == JsonValueKind.String && string.Equals(source.GetString(), PublicFeed, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return false; }
     }
 
     private static string GetGlobalPackagesFolder()

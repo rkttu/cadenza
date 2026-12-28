@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 
 namespace Cadenza.UnitTests;
 
+[Collection("Agent process state")]
 public sealed class AgentRequestTests
 {
     [Fact]

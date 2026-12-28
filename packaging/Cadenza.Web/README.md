@@ -4,6 +4,10 @@
 
 `Cadenza.Web` is the web / Minimal API variant of the Cadenza SDK family — a single-file scripting MSBuild SDK that wraps `Microsoft.NET.Sdk.Web`.
 
+## Cadenza routes and NativeAOT
+
+The default publish uses the runtime compiler. For NativeAOT, use direct `Web.App.MapGet` or `MapPost` calls at the script call site and register source-generated JSON types through `Web.Services` before accessing `Web.App`. The `Web.Get`, `Post`, and other delegate wrappers require dynamic request binding. Check the publish and executable result for the target RID and keep any trimming or native compiler diagnostics when reporting support.
+
 ## Quick start
 
 Create an `api.cs` file:

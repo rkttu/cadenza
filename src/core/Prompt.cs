@@ -24,6 +24,8 @@ public static class Prompt
     {
         if (TryNonInteractive(question, out var injected))
             return ParseBool(injected, defaultValue);
+        if (Env.IsCi)
+            return defaultValue;
 
         var hint = defaultValue ? "[Y/n]" : "[y/N]";
         Console.Write($"{question} {hint} ");
@@ -46,7 +48,7 @@ public static class Prompt
         if (options.Length == 0)
             throw new ArgumentException("options must contain at least one entry", nameof(options));
 
-        if (TryNonInteractive(question, out var injected))
+        if (TryNonInteractive(question, out var injected) || Env.IsCi)
         {
             if (int.TryParse(injected, out var idx) && idx >= 0 && idx < options.Length)
                 return idx;
@@ -61,6 +63,8 @@ public static class Prompt
         {
             Console.Write("Select: ");
             var line = Console.ReadLine();
+            if (line is null)
+                throw new InvalidOperationException($"Prompt.Select '{question}' reached end of input.");
             if (int.TryParse(line, out var n) && n >= 1 && n <= options.Length)
                 return n - 1;
             Console.WriteLine("Invalid selection.");
@@ -101,7 +105,7 @@ public static class Prompt
         if (TryNonInteractive(question, out var injected))
             return injected;
 
-        if (Env.IsCi)
+        if (Env.IsCi || Console.IsInputRedirected)
             throw new InvalidOperationException(
                 $"Prompt.Password '{question}' requires CADENZA_PROMPT_{SafeKey(question)} in non-interactive mode.");
 

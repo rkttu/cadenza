@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, validation/cadenza-1.0.16]
+    branches: [main, validation/cadenza-1.0.16, validation/cadenza-1.0.17]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -14,7 +14,8 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
-  CADENZA_VERSION: 1.0.16-ci.${{ github.run_id }}.${{ github.run_attempt }}
+  DOTNET_CLI_UI_LANGUAGE: en-US
+  CADENZA_VERSION: 1.0.17-ci.${{ github.run_id }}.${{ github.run_attempt }}
 
 jobs:
   pack:
@@ -51,7 +52,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -70,7 +71,8 @@ jobs:
           New-Item -ItemType Directory -Path artifacts/evidence | Out-Null
           $sdk = dotnet --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          @{ os = $env:RUNNER_OS; dotnetSdk = $sdk; image = "$env:ImageOS/$env:ImageVersion" } |
+          $rid = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+          @{ os = $env:RUNNER_OS; dotnetSdk = $sdk; image = "$env:ImageOS/$env:ImageVersion"; rid = $rid } |
             ConvertTo-Json | Set-Content artifacts/evidence/runner.json
       - name: Unit tests
         shell: pwsh
@@ -81,6 +83,26 @@ jobs:
           CADENZA_CANDIDATE_DIR: ${{ github.workspace }}/artifacts/candidate
           CADENZA_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/evidence/checks
         run: dotnet test tests/Cadenza.PackageTests/Cadenza.PackageTests.csproj --results-directory artifacts/evidence --logger 'trx;LogFileName=package.trx'
+      - name: Default and NativeAOT executable evidence
+        if: runner.os != 'Windows'
+        shell: pwsh
+        run: ./build/Test-PublishMatrix.ps1 -PackageDirectory artifacts/candidate -EvidenceDirectory artifacts/evidence
+      - name: Default and NativeAOT executable evidence on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CADENZA_VS_PATH = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -or !$env:CADENZA_VS_PATH) { throw 'Visual Studio x64 C++ tools not found.' }
+          $launch = Join-Path $env:RUNNER_TEMP 'cadenza-publish.cmd'
+          @'
+          @echo off
+          call "%CADENZA_VS_PATH%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=amd64 -host_arch=amd64
+          if errorlevel 1 exit /b 1
+          pwsh -NoProfile -File build\Test-PublishMatrix.ps1 -PackageDirectory artifacts/candidate -EvidenceDirectory artifacts/evidence
+          exit /b %errorlevel%
+          '@ | Set-Content -LiteralPath $launch -Encoding ascii
+          & $launch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Upload runner evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -123,7 +145,7 @@ jobs:
 
   ai-dx:
     name: verify rootless AI-DX pilot
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/validation/cadenza-1.0.16')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/validation/cadenza-1.0.16' || github.ref == 'refs/heads/validation/cadenza-1.0.17'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -147,6 +169,23 @@ jobs:
       - name: Verify offline grading, ledger and provenance
         working-directory: research/ai-dx
         run: python3 -B -m unittest discover -s tests -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: evidence-${{ github.run_id }}-${{ github.run_attempt }}-Linux
+          path: artifacts/diagnostic-input
+      - name: Verify the product diagnostic handoff without model calls
+        working-directory: research/ai-dx
+        run: |
+          python3 -B -m cadenza_ai_dx.diagnostics \
+            "$GITHUB_WORKSPACE/artifacts/candidate/candidate-manifest.json" \
+            "$GITHUB_WORKSPACE/artifacts/diagnostic-input/runner.json" \
+            "$GITHUB_WORKSPACE/artifacts/diagnostic-input/checks" \
+            "$GITHUB_WORKSPACE/artifacts/diagnostic-handoff.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/diagnostic-handoff.json
+          if-no-files-found: error
       - name: Run five fixed pilot pairs without network access
         working-directory: research/ai-dx
         run: |

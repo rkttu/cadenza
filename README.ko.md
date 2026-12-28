@@ -177,6 +177,10 @@ Cadenza는 주요 AI 코딩 에이전트들이 자동으로 발견하고 정확�
 어댑터를 복사하면 됩니다 — [`skills/README.ko.md`](skills/README.ko.md)에
 한 줄 curl 레시피가 있습니다.
 
+## CI에서 Prompt 입력 전달
+
+`Confirm`, `Select`, `Text`, `Password`는 `CADENZA_PROMPT_<질문>` 환경변수를 우선 사용합니다. 질문은 대문자로 바꾸고 문자와 숫자 이외의 문자를 `_`로 치환합니다. CI에서 `Confirm`과 `Text`는 기본값을 사용할 수 있으며 `Select`는 0부터 시작하는 인덱스, `Password`는 환경변수 값이 필요합니다. 선택 범위를 벗어나거나 필수 값이 없으면 입력을 기다리지 않고 오류를 냅니다. `Password`는 전달받은 값을 출력하지 않습니다.
+
 ## 트러블슈팅
 
 자주 발생하는 문제와 우회법은 위키 **[Troubleshooting](https://github.com/rkttu/cadenza/wiki/Troubleshooting)** 페이지에 모았습니다. 자주 만나는 항목:

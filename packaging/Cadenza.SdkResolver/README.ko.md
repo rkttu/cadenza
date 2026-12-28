@@ -16,7 +16,7 @@ Cadenza의 canonical workflow는 이 패키지를 **요구하지 않습니다** 
 
 ## MSBuild 내 역할
 
-MSBuild는 우선순위 순서로 SDK resolver 체인을 호출합니다. 번들된 NuGet resolver는 버전이 명시된 경우에만 활성화됩니다. 이 resolver는 priority 4500 (NuGet의 5500보다 먼저) 으로 동작하며, `Cadenza*` SDK 참조 중 버전이 빈/`latest`/`*`인 경우를 인식해 `https://api.nuget.org/v3-flatcontainer/<id>/index.json`에서 가장 높은 안정 SemVer를 조회 → 매칭되는 nupkg를 `~/.nuget/packages/`에 받아내고 → 그 SDK 디렉터리 경로를 반환합니다. 정확한 버전(`Cadenza@1.0.15` 등)에는 `null`을 반환해 NuGet resolver에 위임.
+MSBuild는 우선순위에 따라 SDK 리졸버를 호출합니다. Cadenza 리졸버는 우선순위 4500에서 빈 버전, `latest`, `*` 요청을 받아 nuget.org의 최신 안정 버전을 조회합니다. 정확한 버전은 즉시 `null`을 반환해 기본 NuGet 리졸버에 위임합니다. 이때 기본 리졸버는 호출자의 피드 설정을 사용합니다.
 
 ## 설치
 
@@ -78,6 +78,6 @@ Remove-Item "$env:UserProfile\.cadenza\sdk-resolvers" -Recurse -Force
 
 - **비결정성.** `Cadenza@latest`는 시간에 따라 다른 버전으로 해석됩니다. 몇 주 간격으로 실행된 두 번의 `dotnet run`이 서로 다른 SDK를 컴파일러로 사용할 수 있음. 배포·공유할 스크립트는 정확한 버전 핀이 안전.
 - **평가 시점의 네트워크 호출.** Resolver는 매 호출 시 nuget.org를 1회 조회합니다 (자체 캐시 없음). 오프라인/제한된 네트워크 환경에선 NuGet resolver로 폴백되고, NuGet은 "버전 미지정" 오류를 냅니다.
-- **공개 피드 전용.** Resolver는 nuget.org에 직접 질의 — 사설 피드나 `nuget.config`로 설정된 소스를 버전 lookup에 사용하지 않습니다 (해석된 SDK 추출은 사용자의 글로벌 패키지 폴더를 사용).
+- **공개 피드와 캐시.** 별칭은 매번 nuget.org에서 버전을 조회합니다. 공개 피드 출처를 기록한 완전한 NuGet 캐시나 전역 패키지 폴더 내 `.cadenza-sdk-resolver`의 검증된 항목을 재사용합니다. SDK 파일 누락, ZIP 읽기 오류, 패키지 ID 또는 버전 불일치가 있으면 재사용 항목을 남기지 않고 리졸버 오류를 반환합니다. 다음 요청은 해당 패키지를 다시 받을 수 있습니다.
 
 전체 Cadenza 가족은 [메인 저장소](https://github.com/rkttu/cadenza) 참고.

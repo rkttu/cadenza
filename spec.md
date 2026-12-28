@@ -19,15 +19,15 @@
 
 ### 1.1 SDK 가족 구성
 
-| SDK | 용도 | 기반 SDK | Default deployment | AOT-clean |
+| SDK | 용도 | 기반 SDK | 기본 게시 | NativeAOT 확인 경로 |
 | ----- | ------ | --------- | ------------------- | --------- |
-| `Cadenza` | 콘솔 스크립트, CLI 유틸리티 | `Microsoft.NET.Sdk` | JIT + R2R/SingleFile/SCD on publish | ✅ |
-| `Cadenza.Worker` | 백그라운드 서비스, 데몬 | `Microsoft.NET.Sdk.Worker` | JIT + R2R/SingleFile/SCD on publish | ✅ |
-| `Cadenza.Web` | 웹 API, Minimal API 스크립트 | `Microsoft.NET.Sdk.Web` | JIT + R2R/SingleFile/SCD on publish | ✅ |
-| `Cadenza.Mcp` | MCP (Model Context Protocol) 서버 | `Microsoft.NET.Sdk` | JIT + R2R/SingleFile/SCD on publish | ✅ |
-| `Cadenza.Agent` | AI 에이전트 + OpenAI 호환 HTTP 프런트엔드 | `Microsoft.NET.Sdk.Web` | JIT + R2R/SingleFile/SCD on publish | ⚠️ (§13.2.10) |
+| `Cadenza` | 콘솔 스크립트, CLI 유틸리티 | `Microsoft.NET.Sdk` | JIT + R2R/SingleFile/SCD | 콘솔 실행 |
+| `Cadenza.Worker` | 백그라운드 서비스, 데몬 | `Microsoft.NET.Sdk.Worker` | JIT + R2R/SingleFile/SCD | 워커 시작과 종료 |
+| `Cadenza.Web` | 웹 API, Minimal API 스크립트 | `Microsoft.NET.Sdk.Web` | JIT + R2R/SingleFile/SCD | 소스 생성 라우트와 JSON |
+| `Cadenza.Mcp` | MCP (Model Context Protocol) 서버 | `Microsoft.NET.Sdk` | JIT + R2R/SingleFile/SCD | stdio 초기화와 도구 경로 |
+| `Cadenza.Agent` | AI 에이전트 + OpenAI 호환 HTTP 프런트엔드 | `Microsoft.NET.Sdk.Web` | JIT + R2R/SingleFile/SCD | 반사 기반 도구 등록은 지원 범위에서 제외 |
 
-다섯 변종 모두 NativeAOT는 default off, `#:property PublishAot=true`로 opt-in. 자세한 deployment 모델은 §3.4. **Cadenza.Agent는 가족 중 유일하게 AOT-clean이 아니다** — `Microsoft.Extensions.AI.AIFunctionFactory`가 사용자 핸들러를 reflection으로 바인딩하기 때문 (§13.2.10 참조). AOT가 필요한 사용자는 Agent 대신 `Cadenza.Web` + 수동 `IChatClient` 호출 경로를 사용한다.
+다섯 변종의 기본 게시는 런타임 컴파일을 사용합니다. NativeAOT는 대상 RID의 실제 게시와 바이너리 실행으로 지원 범위를 확인합니다. Web 단축 라우트는 동적 바인딩을 사용합니다. Web의 직접 라우트 등록과 소스 생성 JSON 경로는 별도로 검증합니다. Agent의 `Tool`은 `AIFunctionFactory`의 반사 및 동적 코드를 사용합니다. [1.0.17 게시 검증 계획](specs/001-cadenza-baseline/1.0.17/plan.md)
 
 변종 SDK 명세:
 
@@ -74,7 +74,7 @@
 2. **Bare names via `global using static`.** 접두사 비용은 SDK가 흡수.
 3. **Tier 1 (bare) ≤ 10개 / SDK.** 작고, 안정적이고, 한 화면 README.
 4. **CLI는 콘솔 변종의 캐노니컬 use case**, general scripting 스코프 유지.
-5. **Cadenza API는 AOT-clean by construction.** AOT 모드 활성화 시 Cadenza 코드는 추가 작업 없이 동작. 단 AOT는 default가 아니며 사용자의 deliberate opt-in 자리에 위치.
+5. **NativeAOT는 선택형 게시 경로입니다.** 변종과 API에 따라 소스 생성 설정이나 다른 호출 방식을 사용합니다. 지원 범위는 대상 RID와 실제 실행 결과를 기준으로 적습니다.
 6. **Iteration 단계의 마찰 최소화.** Default 모드(JIT)에서 모든 .NET 라이브러리가 그대로 동작.
 7. **Distribution은 publish 한 번으로 단일 자체 포함 바이너리 산출.** FDD 회피, Go-like 배포 모델.
 
@@ -187,7 +187,7 @@ Cadenza SDK는 세 가지 deployment 단계를 명확히 분리한다.
 
 핵심 속성은 모두 `dotnet publish` 시점에만 효과 발휘. `dotnet run`은 모든 단계에서 JIT으로 동작하므로 **iteration 비용은 0**.
 
-`PublishAot=true` opt-in 시 SingleFile/R2R 설정은 AOT 결과물 안에 자연스럽게 흡수 (AOT가 더 강한 조건이므로 우선).
+1.0.17의 비교 시험은 `PublishAot=true`, `PublishReadyToRun=false`, `PublishSingleFile=false`를 함께 지정해 기본 게시와 NativeAOT의 실행 파일을 각각 확인합니다.
 
 ---
 
@@ -1146,10 +1146,10 @@ dotnet publish agent.cs -r linux-x64 -c Release \
 #### 13.2.9 Open Decisions (`Cadenza.Agent` 전용)
 
 - **(a) Chat-Completions vs Responses 도구 모델의 비대칭** — 현재 `/v1/chat/completions`는 서버 `Tool` 등록을 자동 호출, `/v1/responses`는 클라이언트 도구만 통과시킴. 이유: Codex 같은 Responses 클라이언트는 자체 도구셋(`shell`, `apply_patch` 등)을 매 턴 동봉하며, MEAI `FunctionInvokingChatClient`가 "내 도구 vs 클라이언트 도구"를 선택적으로 invoke하는 기능이 없음. 1.2에서 source-generator + 명시적 invoker 조합으로 양 엔드포인트 통일 가능성 평가.
-- **(b) 인증** — 현재 `OPENAI_API_KEY=anything` 식으로 *임의의 비어있지 않은 문자열*을 받는다 (검증 없음). 로컬 dev 전용 위치에서는 OK이지만, 노출 시 인증 추가 필요. 1.1 README 보안 섹션에서 명시적 경고, 1.2에서 `Agent.RequireBearer(token)` 같은 단순 헬퍼 도입 검토.
+- **(b) 수신과 인증**에서 Agent HTTP 서버는 루프백만 허용합니다. 로컬 요청에는 인증 정보를 요구하지 않습니다. 외부 또는 와일드카드 수신 설정과 Kestrel 엔드포인트 재정의는 시작 전에 거부합니다.
 - **(c) 다중 모델 분기** — `/v1/models`가 단일 모델만 반환. `req.Model` 값으로 `IChatClient` 라우팅하는 기능은 미구현. 사용 데이터 수집 후 1.2 평가.
 - **(d) HTTPS / mTLS** — Kestrel 위에 그대로 얹혀 있으므로 `Agent.UseHttps()` 같은 helper만 추가하면 됨. 우선순위 낮음 (대부분 reverse proxy 뒤에서 운용).
-- **(e) Responses API 상태 저장** — 현재 in-memory `ConcurrentDictionary` 256건 LRU. 1.2에서 옵트인 file/sqlite store 검토.
+- **(e) Responses API 상태 저장**에서는 프로세스가 최대 256개 응답의 이력을 LRU로 관리합니다. 미등록, 제거 또는 재시작 전 ID는 새 이력을 시작합니다. `store: false`를 사용하면 기존 응답을 조회할 수 있고 새 응답은 캐시에 남지 않습니다.
 
 #### 13.2.10 AOT 비호환성 (가족 예외)
 
@@ -1164,7 +1164,7 @@ dotnet publish agent.cs -r linux-x64 -c Release \
 1. `Cadenza.Web` SDK + 직접 `Microsoft.Extensions.AI` 호출
 2. 또는 1.2+에서 source-generator 기반 `[Tool]` attribute 경로 (§10.10)
 
-§1.1 SDK 가족 표에 AOT-clean 컬럼이 ⚠️로 표기된 유일한 변종.
+Agent의 반사 기반 도구 등록은 NativeAOT 지원 범위 밖에 둡니다.
 
 ### 13.3 v1.2+ 변종 후보
 

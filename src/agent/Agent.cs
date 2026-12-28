@@ -29,6 +29,7 @@ public static class Agent
     public static int Port { get; set; } = 8080;
 
     /// <summary>Hostname the HTTP server binds to. Default <c>localhost</c>.</summary>
+    // AgentServer accepts only localhost and the IPv4/IPv6 loopback addresses.
     public static string HostName { get; set; } = "localhost";
 
     /// <summary>The model id returned by <c>/v1/models</c> and echoed in chat completions. Default <c>cadenza-agent</c>.</summary>

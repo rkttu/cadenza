@@ -44,16 +44,21 @@ internal sealed class TrialWorkspace : IDisposable
                     File.Copy(source, Path.Combine(_feed, package.File));
             }
 
+            var dependencies = Environment.GetEnvironmentVariable("CADENZA_DEPENDENCY_FEED");
+            var dependencySource = string.IsNullOrWhiteSpace(dependencies)
+                ? "https://api.nuget.org/v3/index.json" : Path.GetFullPath(dependencies);
+            if (!string.IsNullOrWhiteSpace(dependencies) && !Directory.Exists(dependencySource))
+                throw new DirectoryNotFoundException(dependencySource);
             var config = new XElement("configuration",
                 new XElement("packageSources", new XElement("clear"),
                     new XElement("add", new XAttribute("key", "candidate"), new XAttribute("value", _feed)),
-                    new XElement("add", new XAttribute("key", "nuget.org"), new XAttribute("value", "https://api.nuget.org/v3/index.json"))),
+                    new XElement("add", new XAttribute("key", "dependencies"), new XAttribute("value", dependencySource))),
                 new XElement("fallbackPackageFolders", new XElement("clear")),
                 new XElement("packageSourceMapping", new XElement("clear"),
                     new XElement("packageSource", new XAttribute("key", "candidate"),
                         new XElement("package", new XAttribute("pattern", "Cadenza")),
                         new XElement("package", new XAttribute("pattern", "Cadenza.*"))),
-                    new XElement("packageSource", new XAttribute("key", "nuget.org"),
+                    new XElement("packageSource", new XAttribute("key", "dependencies"),
                         new XElement("package", new XAttribute("pattern", "*")))));
             config.Save(Path.Combine(_root, "NuGet.Config"));
             File.Copy(Path.Combine(RepositoryRoot, "global.json"), Path.Combine(_root, "global.json"));
@@ -104,11 +109,12 @@ internal sealed class TrialWorkspace : IDisposable
     public string Archive(string id) => Path.Combine(_feed, Package(id).File);
     private CandidatePackage Package(string id) => Assert.Single(_candidate.Packages, package => package.Id == id);
 
-    public Process Start(string[] arguments, string? resolverDirectory = null)
+    public Process Start(string[] arguments, string? resolverDirectory = null,
+        IReadOnlyDictionary<string, string?>? environment = null, string fileName = "dotnet")
     {
         var info = new ProcessStartInfo
         {
-            FileName = "dotnet",
+            FileName = fileName,
             WorkingDirectory = WorkingDirectory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -137,13 +143,22 @@ internal sealed class TrialWorkspace : IDisposable
         info.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         if (resolverDirectory is not null)
             info.Environment["MSBUILDADDITIONALSDKRESOLVERSFOLDER"] = resolverDirectory;
-        return Process.Start(info) ?? throw new InvalidOperationException("dotnet did not start.");
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+            {
+                if (value is null) info.Environment.Remove(key);
+                else info.Environment[key] = value;
+            }
+        }
+        return Process.Start(info) ?? throw new InvalidOperationException($"{fileName} did not start.");
     }
 
-    public async Task<CommandResult> RunAsync(string[] arguments, string? resolverDirectory = null)
+    public async Task<CommandResult> RunAsync(string[] arguments, string? resolverDirectory = null,
+        IReadOnlyDictionary<string, string?>? environment = null, TimeSpan? limit = null, string fileName = "dotnet")
     {
-        using var process = Start(arguments, resolverDirectory);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var process = Start(arguments, resolverDirectory, environment, fileName);
+        using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromMinutes(3));
         process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
@@ -157,7 +172,8 @@ internal sealed class TrialWorkspace : IDisposable
 
     public async Task<RestoreProof> BuildAsync(string app, string id, string? resolverDirectory = null)
     {
-        var build = await RunAsync(["build", app, "--verbosity", "diagnostic", "--disable-build-servers"], resolverDirectory);
+        var build = await RunAsync(["build", app, "--verbosity", "diagnostic", "--disable-build-servers"], resolverDirectory,
+            limit: TimeSpan.FromMinutes(5));
         build.AssertSuccess();
         var installed = Path.Combine(_cache, id.ToLowerInvariant(), Version.ToLowerInvariant());
         var props = Path.Combine(installed, "Sdk", "Sdk.props");
@@ -172,7 +188,7 @@ internal sealed class TrialWorkspace : IDisposable
         return new(id, Version, sha, "candidate-feed", $"packages/{id.ToLowerInvariant()}/{Version.ToLowerInvariant()}/Sdk/Sdk.props");
     }
 
-    public void Record(string test, RestoreProof? restore = null)
+    public void Record(string test, RestoreProof? restore = null, PublicDiagnostic? diagnostic = null)
     {
         var output = Environment.GetEnvironmentVariable("CADENZA_EVIDENCE_DIR");
         if (string.IsNullOrEmpty(output))
@@ -189,7 +205,8 @@ internal sealed class TrialWorkspace : IDisposable
             _candidate.RunAttempt,
             manifestSha256 = Hash(_manifestPath),
             os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "macOS",
-            restore
+            restore,
+            diagnostic
         }, JsonOptions);
     }
 
@@ -226,6 +243,7 @@ internal sealed class TrialWorkspace : IDisposable
 }
 
 internal sealed record RestoreProof(string Id, string Version, string Sha256, string Source, string SdkProps);
+internal sealed record PublicDiagnostic(string Scenario, string Basic, string Improved);
 internal sealed record CommandResult(int ExitCode, string Output, string Error)
 {
     public void AssertSuccess() => Assert.True(ExitCode == 0, $"Exit code {ExitCode}\n{Output}\n{Error}");

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -35,7 +34,10 @@ namespace Cadenza.Agent;
 
 internal static class AgentResponsesEndpoint
 {
-    private static readonly ConcurrentDictionary<string, List<ChatMessage>> _history = new();
+    private const int HistoryCapacity = 256;
+    private static readonly object HistoryLock = new();
+    private static readonly LinkedList<(string Id, ChatMessage[] Messages)> HistoryOrder = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Id, ChatMessage[] Messages)>> History = new();
 
     public static async Task HandleAsync(HttpRequest request, HttpResponse response, CancellationToken ct)
     {
@@ -47,24 +49,27 @@ internal static class AgentResponsesEndpoint
                 OpenAiResponsesJsonCtx.Default.ResponsesRequest,
                 ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (JsonException)
         {
-            response.StatusCode = StatusCodes.Status400BadRequest;
-            await response.WriteAsync($"{{\"error\":{{\"message\":\"Malformed request: {ex.Message}\"}}}}", ct).ConfigureAwait(false);
+            await AgentServer.WriteBadRequestAsync(response, "Malformed JSON request.", ct).ConfigureAwait(false);
             return;
         }
 
-        if (req is null)
+        if (req is null || (req.Input is null && string.IsNullOrEmpty(req.PreviousResponseId)) ||
+            req.Input is { ValueKind: not (JsonValueKind.String or JsonValueKind.Array) })
         {
-            response.StatusCode = StatusCodes.Status400BadRequest;
-            await response.WriteAsync("{\"error\":{\"message\":\"empty body\"}}", ct).ConfigureAwait(false);
+            await AgentServer.WriteBadRequestAsync(response, "Provide input as a string or array, or provide previous_response_id.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Tools?.Any(tool => tool is null) == true)
+        {
+            await AgentServer.WriteBadRequestAsync(response, "tools must contain tool objects.", ct).ConfigureAwait(false);
             return;
         }
 
         var messages = new List<ChatMessage>();
-
-        if (!string.IsNullOrEmpty(req.PreviousResponseId)
-            && _history.TryGetValue(req.PreviousResponseId!, out var prior))
+        if (req.PreviousResponseId is { Length: > 0 } previous && ReadHistory(previous) is { } prior)
         {
             messages.AddRange(prior);
         }
@@ -78,7 +83,17 @@ internal static class AgentResponsesEndpoint
         }
 
         if (req.Input is JsonElement input)
-            AppendInputToHistory(input, messages);
+        {
+            try
+            {
+                AppendInputToHistory(input, messages);
+            }
+            catch (InvalidOperationException)
+            {
+                await AgentServer.WriteBadRequestAsync(response, "Invalid input item.", ct).ConfigureAwait(false);
+                return;
+            }
+        }
 
         var options = new ChatOptions
         {
@@ -219,7 +234,7 @@ internal static class AgentResponsesEndpoint
         response.Headers["X-Accel-Buffering"] = "no";
 
         var createdAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var modelName = req.Model ?? Agent.ServedModelName;
+        var modelName = Agent.ServedModelName;
         var seq       = 0;
 
         var initial = new ResponseObject
@@ -239,13 +254,23 @@ internal static class AgentResponsesEndpoint
             Type = "response.in_progress", SequenceNumber = seq++, Response = initial
         }, ct).ConfigureAwait(false);
 
-        // Track a single text output item plus zero-or-more function_call items.
-        var outputIndex     = 0;
-        var textItemOpen    = false;
-        var textItemId      = "";
-        var textBuffer      = new StringBuilder();
-        var functionCalls   = new List<(string ItemId, string CallId, string Name, StringBuilder Args)>();
-        var assistantBuffer = new StringBuilder();
+        var finalOutput = new List<JsonNode>();
+        var assistantContents = new List<AIContent>();
+        string? textItemId = null;
+        var textBuffer = new StringBuilder();
+
+        async Task FinishTextAsync()
+        {
+            if (textItemId is null) return;
+
+            var text = textBuffer.ToString();
+            var item = await CloseTextItemAsync(response, textItemId, finalOutput.Count, text, seq, ct).ConfigureAwait(false);
+            finalOutput.Add(item);
+            assistantContents.Add(new TextContent(text));
+            seq += 3;
+            textItemId = null;
+            textBuffer.Clear();
+        }
 
         await foreach (var update in Agent.RawChatClient
             .GetStreamingResponseAsync(messages, options, ct)
@@ -257,7 +282,8 @@ internal static class AgentResponsesEndpoint
                 {
                     case TextContent tc when !string.IsNullOrEmpty(tc.Text):
                     {
-                        if (!textItemOpen)
+                        var outputIndex = finalOutput.Count;
+                        if (textItemId is null)
                         {
                             textItemId = "msg_" + Guid.NewGuid().ToString("N");
                             await EmitAsync(response, new ResponsesStreamEvent
@@ -265,7 +291,7 @@ internal static class AgentResponsesEndpoint
                                 Type           = "response.output_item.added",
                                 SequenceNumber = seq++,
                                 OutputIndex    = outputIndex,
-                                Item           = BuildAssistantMessageItemNode(textItemId, ""),
+                                Item           = BuildAssistantMessageItemNode(textItemId, "", "in_progress"),
                             }, ct).ConfigureAwait(false);
                             await EmitAsync(response, new ResponsesStreamEvent
                             {
@@ -276,10 +302,8 @@ internal static class AgentResponsesEndpoint
                                 ContentIndex   = 0,
                                 Part           = new JsonObject { ["type"] = "output_text", ["text"] = "" },
                             }, ct).ConfigureAwait(false);
-                            textItemOpen = true;
                         }
                         textBuffer.Append(tc.Text);
-                        assistantBuffer.Append(tc.Text);
                         await EmitAsync(response, new ResponsesStreamEvent
                         {
                             Type           = "response.output_text.delta",
@@ -293,28 +317,21 @@ internal static class AgentResponsesEndpoint
                     }
                     case FunctionCallContent fc:
                     {
-                        // Close the current text item before opening a function_call item.
-                        if (textItemOpen)
-                        {
-                            await CloseTextItemAsync(response, textItemId, outputIndex, textBuffer.ToString(), seq, ct).ConfigureAwait(false);
-                            seq += 3;
-                            outputIndex++;
-                            textItemOpen = false;
-                            textBuffer.Clear();
-                        }
+                        await FinishTextAsync().ConfigureAwait(false);
+                        var outputIndex = finalOutput.Count;
 
                         var fcItemId = "fc_" + Guid.NewGuid().ToString("N");
                         var argsJson = fc.Arguments is null
                             ? "{}"
                             : JsonSerializer.Serialize(fc.Arguments);
-                        functionCalls.Add((fcItemId, fc.CallId, fc.Name, new StringBuilder(argsJson)));
+                        var item = BuildFunctionCallItemNode(fcItemId, fc.CallId, fc.Name, argsJson);
 
                         await EmitAsync(response, new ResponsesStreamEvent
                         {
                             Type           = "response.output_item.added",
                             SequenceNumber = seq++,
                             OutputIndex    = outputIndex,
-                            Item           = BuildFunctionCallItemNode(fcItemId, fc.CallId, fc.Name, ""),
+                            Item           = BuildFunctionCallItemNode(fcItemId, fc.CallId, fc.Name, "", "in_progress"),
                         }, ct).ConfigureAwait(false);
                         await EmitAsync(response, new ResponsesStreamEvent
                         {
@@ -337,26 +354,17 @@ internal static class AgentResponsesEndpoint
                             Type           = "response.output_item.done",
                             SequenceNumber = seq++,
                             OutputIndex    = outputIndex,
-                            Item           = BuildFunctionCallItemNode(fcItemId, fc.CallId, fc.Name, argsJson),
+                            Item           = item,
                         }, ct).ConfigureAwait(false);
-                        outputIndex++;
+                        finalOutput.Add(item);
+                        assistantContents.Add(fc);
                         break;
                     }
                 }
             }
         }
 
-        if (textItemOpen)
-        {
-            await CloseTextItemAsync(response, textItemId, outputIndex, textBuffer.ToString(), seq, ct).ConfigureAwait(false);
-            seq += 3;
-        }
-
-        var finalOutput = new List<JsonNode>();
-        if (assistantBuffer.Length > 0)
-            finalOutput.Add(BuildAssistantMessageItemNode(textItemId, assistantBuffer.ToString())!);
-        foreach (var (id, callId, name, args) in functionCalls)
-            finalOutput.Add(BuildFunctionCallItemNode(id, callId, name, args.ToString())!);
+        await FinishTextAsync().ConfigureAwait(false);
 
         var final = new ResponseObject
         {
@@ -367,20 +375,20 @@ internal static class AgentResponsesEndpoint
             Output    = finalOutput,
             PreviousResponseId = req.PreviousResponseId,
         };
+        ct.ThrowIfCancellationRequested();
+        if (req.Store != false)
+            StoreHistory(responseId, messages, assistantContents);
         await EmitAsync(response, new ResponsesStreamEvent
         {
             Type = "response.completed", SequenceNumber = seq++, Response = final
         }, ct).ConfigureAwait(false);
 
-        await response.Body.FlushAsync(ct).ConfigureAwait(false);
-
-        if (req.Store != false)
-            StoreHistory(responseId, messages, assistantBuffer.ToString(), functionCalls);
     }
 
-    private static async Task CloseTextItemAsync(
+    private static async Task<JsonNode> CloseTextItemAsync(
         HttpResponse response, string itemId, int outputIndex, string text, int seq, CancellationToken ct)
     {
+        var item = BuildAssistantMessageItemNode(itemId, text);
         await EmitAsync(response, new ResponsesStreamEvent
         {
             Type = "response.output_text.done", SequenceNumber = seq,
@@ -396,15 +404,16 @@ internal static class AgentResponsesEndpoint
         {
             Type = "response.output_item.done", SequenceNumber = seq + 2,
             OutputIndex = outputIndex,
-            Item = BuildAssistantMessageItemNode(itemId, text),
+            Item = item,
         }, ct).ConfigureAwait(false);
+        return item;
     }
 
-    private static JsonNode BuildAssistantMessageItemNode(string id, string text) => new JsonObject
+    private static JsonNode BuildAssistantMessageItemNode(string id, string text, string status = "completed") => new JsonObject
     {
         ["id"]     = id,
         ["type"]   = "message",
-        ["status"] = "completed",
+        ["status"] = status,
         ["role"]   = "assistant",
         ["content"] = new JsonArray
         {
@@ -417,11 +426,11 @@ internal static class AgentResponsesEndpoint
         },
     };
 
-    private static JsonNode BuildFunctionCallItemNode(string id, string callId, string name, string arguments) => new JsonObject
+    private static JsonNode BuildFunctionCallItemNode(string id, string callId, string name, string arguments, string status = "completed") => new JsonObject
     {
         ["id"]        = id,
         ["type"]      = "function_call",
-        ["status"]    = "completed",
+        ["status"]    = status,
         ["call_id"]   = callId,
         ["name"]      = name,
         ["arguments"] = arguments,
@@ -447,19 +456,24 @@ internal static class AgentResponsesEndpoint
 
         var output = new List<JsonNode>();
         var assistantText = new StringBuilder();
-        var functionCalls = new List<(string ItemId, string CallId, string Name, StringBuilder Args)>();
+        var functionCalls = new List<(string ItemId, string CallId, string Name, string Args)>();
+        var assistantContents = new List<AIContent>();
 
         foreach (var msg in chatResponse.Messages)
         {
             foreach (var contentItem in msg.Contents)
             {
                 if (contentItem is TextContent tc && !string.IsNullOrEmpty(tc.Text))
+                {
                     assistantText.Append(tc.Text);
+                    assistantContents.Add(tc);
+                }
                 else if (contentItem is FunctionCallContent fc)
                 {
                     var argsJson = fc.Arguments is null ? "{}" : JsonSerializer.Serialize(fc.Arguments);
                     var fcId     = "fc_" + Guid.NewGuid().ToString("N");
-                    functionCalls.Add((fcId, fc.CallId, fc.Name, new StringBuilder(argsJson)));
+                    functionCalls.Add((fcId, fc.CallId, fc.Name, argsJson));
+                    assistantContents.Add(fc);
                 }
             }
         }
@@ -468,14 +482,14 @@ internal static class AgentResponsesEndpoint
         if (assistantText.Length > 0)
             output.Add(BuildAssistantMessageItemNode(assistantMsgId, assistantText.ToString()));
         foreach (var (id, callId, name, args) in functionCalls)
-            output.Add(BuildFunctionCallItemNode(id, callId, name, args.ToString()));
+            output.Add(BuildFunctionCallItemNode(id, callId, name, args));
 
         var payload = new ResponseObject
         {
             Id        = responseId,
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             Status    = "completed",
-            Model     = req.Model ?? Agent.ServedModelName,
+            Model     = Agent.ServedModelName,
             Output    = output,
             PreviousResponseId = req.PreviousResponseId,
             Usage     = chatResponse.Usage is null ? null : new ResponsesUsage
@@ -488,47 +502,42 @@ internal static class AgentResponsesEndpoint
 
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/json";
+        ct.ThrowIfCancellationRequested();
+        if (req.Store != false)
+            StoreHistory(responseId, messages, assistantContents);
         await JsonSerializer.SerializeAsync(
             response.Body, payload, OpenAiResponsesJsonCtx.Default.ResponseObject, ct).ConfigureAwait(false);
-
-        if (req.Store != false)
-            StoreHistory(responseId, messages, assistantText.ToString(), functionCalls);
     }
 
     // ─── State store ──────────────────────────────────────────────────────
 
-    private static void StoreHistory(
-        string responseId, List<ChatMessage> priorMessages, string assistantText,
-        List<(string ItemId, string CallId, string Name, StringBuilder Args)> functionCalls)
+    private static ChatMessage[]? ReadHistory(string id)
     {
-        var snapshot = new List<ChatMessage>(priorMessages);
-        if (!string.IsNullOrEmpty(assistantText))
-            snapshot.Add(new ChatMessage(ChatRole.Assistant, assistantText));
-        foreach (var (_, callId, name, args) in functionCalls)
+        lock (HistoryLock)
         {
-            snapshot.Add(new ChatMessage(ChatRole.Assistant,
-                new List<AIContent>
-                {
-                    new FunctionCallContent(callId, name,
-                        TryParseArgs(args.ToString())),
-                }));
-        }
-
-        _history[responseId] = snapshot;
-
-        // Trim — keep at most 256 active chains to bound memory. LRU-ish:
-        // when we exceed, drop arbitrary entries.
-        if (_history.Count > 256)
-        {
-            var toRemove = _history.Keys.Take(_history.Count - 256).ToList();
-            foreach (var k in toRemove) _history.TryRemove(k, out _);
+            if (!History.TryGetValue(id, out var node)) return null;
+            HistoryOrder.Remove(node);
+            HistoryOrder.AddLast(node);
+            return node.Value.Messages;
         }
     }
 
-    private static Dictionary<string, object?>? TryParseArgs(string json)
+    private static void StoreHistory(string responseId, List<ChatMessage> priorMessages, List<AIContent> assistantContents)
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, object?>>(json); }
-        catch { return null; }
+        var snapshot = new List<ChatMessage>(priorMessages);
+        if (assistantContents.Count != 0)
+            snapshot.Add(new ChatMessage(ChatRole.Assistant, assistantContents));
+
+        lock (HistoryLock)
+        {
+            History.Add(responseId, HistoryOrder.AddLast((responseId, snapshot.ToArray())));
+            if (History.Count > HistoryCapacity)
+            {
+                var oldest = HistoryOrder.First!;
+                History.Remove(oldest.Value.Id);
+                HistoryOrder.RemoveFirst();
+            }
+        }
     }
 }
 

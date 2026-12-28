@@ -72,6 +72,10 @@ dotnet publish agent.cs -r linux-x64 -c Release
 
 ## `Run()`이 노출하는 엔드포인트
 
+`Run()`은 로컬 HTTP 프런트엔드를 시작합니다. `HostName`은 기본값 `localhost`와 `127.0.0.1`, `::1`을 허용합니다. 루프백 요청에는 인증 정보를 요구하지 않습니다. 포트는 `Agent.Port`로 설정합니다. 서버는 외부 URL, 와일드카드 URL, 포트만 지정하는 환경변수, Kestrel 엔드포인트 재정의를 거부합니다.
+
+Responses의 `response.completed`는 스트림이 보낸 항목의 순서와 ID를 유지합니다. 프로세스는 응답을 최대 256개 보관하고 가장 오래 사용하지 않은 응답을 제거합니다. `previous_response_id`로 보관한 응답의 이력을 조회할 수 있습니다. 알 수 없는 ID나 제거 또는 재시작으로 없어진 ID는 새 이력으로 시작합니다. `store: false`는 기존 이력 조회를 허용하고 새 응답은 보관하지 않습니다. 두 POST 경로와 `/v1/models`는 응답에 `ServedModelName`을 사용합니다.
+
 - `POST /v1/chat/completions` — OpenAI Chat Completion 전체 형식; `stream=true`(SSE) 지원. Aider / Continue / Cursor / GitHub Copilot BYOK / sgpt 등 거의 모든 OpenAI 호환 클라이언트가 사용.
 - `POST /v1/responses` — OpenAI Responses API (SSE 스트리밍). **OpenAI Codex CLI**가 사용 — 2026년 2월부터 Chat Completion 지원이 제거되어 이 wire format만 받습니다.
 - `GET  /v1/models` — `ServedModelName`을 id로 하는 단일 항목 목록.

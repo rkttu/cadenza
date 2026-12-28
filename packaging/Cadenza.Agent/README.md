@@ -73,6 +73,10 @@ dotnet publish agent.cs -r linux-x64 -c Release
 
 ## Endpoints exposed by `Run()`
 
+`Run()` is a local HTTP frontend. `HostName` accepts `localhost` (the default), `127.0.0.1`, and `::1`. Requests on loopback require no credentials. Set `Agent.Port` for the port. The server refuses external or wildcard URLs, port-only environment overrides, and Kestrel endpoint overrides. Keep the frontend local when connecting clients.
+
+Responses reports stream items in the same order and with the same IDs in `response.completed`. Its in-memory history holds up to 256 responses and evicts the least recently used entry. `previous_response_id` can reuse a stored response. Unknown, evicted, or pre-restart IDs start a new history. `store: false` still allows a lookup but leaves the new ID out of the cache. Both POST routes and `/v1/models` use `ServedModelName` in the response.
+
 - `POST /v1/chat/completions` — full OpenAI Chat Completion shape; supports `stream=true` (SSE). Used by Aider, Continue, Cursor, GitHub Copilot BYOK, sgpt, and almost every other OpenAI-compatible client.
 - `POST /v1/responses` — OpenAI Responses API (SSE streaming). Used by **OpenAI Codex CLI**, which removed Chat Completion support in Feb 2026 and now requires this wire format exclusively.
 - `GET  /v1/models` — single-entry list with `ServedModelName` as the id.

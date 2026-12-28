@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,9 +23,42 @@ internal static class AgentServer
     public static async Task RunAsync()
     {
         var builder = WebApplication.CreateBuilder();
-        var app = builder.Build();
+        var host = Agent.HostName;
+        if (!IsLocalHost(host))
+            throw new InvalidOperationException("Agent HostName must be localhost, 127.0.0.1 or ::1.");
 
-        app.Urls.Add($"http://{Agent.HostName}:{Agent.Port}");
+        foreach (var key in new[] { "urls", "ASPNETCORE_URLS", "DOTNET_URLS" })
+        {
+            var urls = builder.Configuration[key]?.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (urls?.Any(url => !Uri.TryCreate(url, UriKind.Absolute, out var address) ||
+                    address.Scheme != Uri.UriSchemeHttp || !IsLocalHost(address.Host)) == true)
+                throw new InvalidOperationException($"Agent refuses non-loopback or non-HTTP URLs in {key}.");
+        }
+
+        foreach (var key in new[] { "http_ports", "https_ports", "ASPNETCORE_HTTP_PORTS", "ASPNETCORE_HTTPS_PORTS",
+            "DOTNET_HTTP_PORTS", "DOTNET_HTTPS_PORTS" })
+            if (!string.IsNullOrWhiteSpace(builder.Configuration[key]))
+                throw new InvalidOperationException($"Agent refuses {key} because it implies wildcard binding. Set Agent.Port instead.");
+
+        var kestrel = builder.Configuration.GetSection("Kestrel");
+        if (kestrel.GetSection("Endpoints").Exists())
+            throw new InvalidOperationException("Agent refuses Kestrel endpoint overrides. Set Agent.HostName and Agent.Port instead.");
+        var kestrelSettings = new ConfigurationBuilder().AddInMemoryCollection(kestrel.AsEnumerable(makePathsRelative: true)
+            .Where(setting => !setting.Key.Equals("Endpoints", StringComparison.OrdinalIgnoreCase) &&
+                              !setting.Key.StartsWith("Endpoints:", StringComparison.OrdinalIgnoreCase))).Build();
+
+        var port = Agent.Port;
+        builder.WebHost.PreferHostingUrls(false);
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            // Keep checked endpoints fixed even if a configuration provider reloads at runtime.
+            options.Configure(kestrelSettings, reloadOnChange: false);
+            if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) && port != 0)
+                options.ListenLocalhost(port);
+            else
+                options.Listen(host is "::1" or "[::1]" ? IPAddress.IPv6Loopback : IPAddress.Loopback, port);
+        });
+        await using var app = builder.Build();
 
         app.MapGet("/v1/models", () => Results.Json(
             new ModelsListResponse
@@ -45,17 +82,22 @@ internal static class AgentServer
                     OpenAiWireJsonCtx.Default.ChatCompletionRequest,
                     ct).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (JsonException)
             {
-                response.StatusCode = StatusCodes.Status400BadRequest;
-                await response.WriteAsync($"{{\"error\":{{\"message\":\"Malformed request: {ex.Message}\"}}}}", ct).ConfigureAwait(false);
+                await WriteBadRequestAsync(response, "Malformed JSON request.", ct).ConfigureAwait(false);
                 return;
             }
 
-            if (req is null || req.Messages.Count == 0)
+            if (req?.Messages is not { Count: > 0 } || req.Messages.Any(message => string.IsNullOrWhiteSpace(message?.Role)))
             {
-                response.StatusCode = StatusCodes.Status400BadRequest;
-                await response.WriteAsync("{\"error\":{\"message\":\"messages must contain at least one entry\"}}", ct).ConfigureAwait(false);
+                await WriteBadRequestAsync(response, "messages must contain at least one entry with a role.", ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (req.Messages.Any(message => message.ToolCalls?.Any(call =>
+                call is null || string.IsNullOrWhiteSpace(call.Id) || string.IsNullOrWhiteSpace(call.Function?.Name)) == true))
+            {
+                await WriteBadRequestAsync(response, "tool_calls entries must contain an id and a function name.", ct).ConfigureAwait(false);
                 return;
             }
 
@@ -77,6 +119,17 @@ internal static class AgentServer
         app.MapPost("/v1/responses", AgentResponsesEndpoint.HandleAsync);
 
         await app.RunAsync().ConfigureAwait(false);
+    }
+
+    private static bool IsLocalHost(string? host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || host is "127.0.0.1" or "::1" or "[::1]";
+
+    internal static Task WriteBadRequestAsync(HttpResponse response, string message, CancellationToken ct)
+    {
+        response.StatusCode = StatusCodes.Status400BadRequest;
+        response.ContentType = "application/json";
+        var error = new JsonObject { ["error"] = new JsonObject { ["message"] = message } };
+        return JsonSerializer.SerializeAsync(response.Body, error, OpenAiWireJsonCtx.Default.JsonObject, ct);
     }
 
     private static async Task HandleSingleAsync(

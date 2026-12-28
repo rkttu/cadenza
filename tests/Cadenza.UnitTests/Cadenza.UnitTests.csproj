@@ -16,8 +16,9 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.6.0" />
     <PackageReference Include="OpenAI" Version="2.10.0" />
     <PackageReference Include="OllamaSharp" Version="5.4.25" />
-    <Compile Include="../../src/core/Fs.cs;../../src/core/Json.cs" Link="Product/%(Filename)%(Extension)" />
+    <Compile Include="../../src/core/Fs.cs;../../src/core/Json.cs;../../src/core/Env.cs;../../src/core/Prompt.cs" Link="Product/%(Filename)%(Extension)" />
     <Compile Include="../fixtures/agent/DeterministicChatClient.cs" Link="Fixtures/DeterministicChatClient.cs" />
+    <Compile Include="../fixtures/agent-contract/ContractChatClient.cs" Link="Fixtures/ContractChatClient.cs" />
     <Compile Include="../../src/agent/*.cs" Link="Product/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

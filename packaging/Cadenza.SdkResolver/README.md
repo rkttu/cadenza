@@ -16,7 +16,7 @@ For production scripts you want to pin an exact version anyway. See the [project
 
 ## How it fits into MSBuild
 
-MSBuild walks a chain of SDK resolvers in priority order. The bundled NuGet resolver activates only when a version is specified. This resolver runs at priority 4500 (before NuGet at 5500), recognizes any `Cadenza*` SDK reference with an empty / `latest` / `*` version, queries `https://api.nuget.org/v3-flatcontainer/<id>/index.json` for the highest stable SemVer, downloads the matching nupkg into `~/.nuget/packages/`, and returns the path to its `Sdk/` directory. Concrete versions (e.g. `Cadenza@1.0.15`) are deferred to the NuGet resolver via a `null` return.
+MSBuild walks its SDK resolvers in priority order. This resolver runs at priority 4500 and queries the public NuGet flat container for the highest stable version when it receives an empty version, `latest`, or `*` for a Cadenza SDK. A concrete version returns `null` immediately so the bundled resolver can use the caller's configured package sources.
 
 ## Install
 
@@ -78,6 +78,6 @@ Remove-Item "$env:UserProfile\.cadenza\sdk-resolvers" -Recurse -Force
 
 - **Non-determinism.** `Cadenza@latest` resolves to a different version over time. Two `dotnet run` invocations weeks apart may compile against different SDKs. Pin an exact version for any script you intend to publish or share.
 - **Network at evaluation time.** The resolver queries nuget.org once per invocation (uncached). Offline / restricted-network environments will fall through to the bundled NuGet resolver, which then fails with the standard "no version specified" error.
-- **Public feed only.** The resolver hits nuget.org directly; it doesn't honor private feeds or `nuget.config`-configured sources for the version lookup step (it does use the user's global packages folder for caching the extracted SDK).
+- **Public feed and cache.** Alias resolution checks nuget.org on every lookup. It reuses a complete global package that records the public feed as its source, or a validated entry under `.cadenza-sdk-resolver` inside the global packages folder. A download with missing SDK files, invalid ZIP contents, or mismatched package metadata produces a resolver error and does not create a reusable entry. The next attempt may retry the download.
 
 See [the main repository](https://github.com/rkttu/cadenza) for the broader Cadenza family.

@@ -177,6 +177,10 @@ To enable Cadenza-aware assistance in any other project, copy the adapter for
 your agent — see [`skills/README.md`](skills/README.md) for one-liner curl
 recipes.
 
+## Prompts in CI
+
+`Confirm`, `Select`, `Text`, and `Password` use `CADENZA_PROMPT_<QUESTION>` first. Uppercase the question and replace non-alphanumeric characters with `_`. In CI, `Confirm` and `Text` can use their defaults, `Select` takes a zero-based index, and `Password` requires an injected value. An out-of-range selection or a missing required value produces an error without waiting for input. `Password` does not print the injected value.
+
 ## Troubleshooting
 
 Common issues and workarounds are collected in the wiki: **[Troubleshooting](https://github.com/rkttu/cadenza/wiki/Troubleshooting)**. Frequent ones:
