@@ -41,6 +41,8 @@ def container_arguments(image: str, inputs: Path, feed: Path, limits: Limits) ->
         "--env", "NUGET_PACKAGES=/scratch/packages", "--env", "TMPDIR=/scratch/tmp",
         "--env", "HOME=/scratch/home", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
         "--env", "DOTNET_NOLOGO=1", "--env", "DOTNET_CLI_UI_LANGUAGE=en-US",
+        # The SDK image defaults to a wildcard HTTP port. The fixtures bind their own loopback ports.
+        "--env", "ASPNETCORE_HTTP_PORTS=",
         "--env", "DOTNET_EnableDiagnostics=0", "--env", f"DOTNET_PROCESSOR_COUNT={limits.cpu}",
         image,
     ]

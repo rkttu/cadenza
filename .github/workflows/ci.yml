@@ -93,12 +93,15 @@ jobs:
         run: |
           $env:CADENZA_VS_PATH = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if ($LASTEXITCODE -or !$env:CADENZA_VS_PATH) { throw 'Visual Studio x64 C++ tools not found.' }
+          $env:CADENZA_PWSH_PATH = (Get-Process -Id $PID).Path
+          $env:CADENZA_DOTNET_PATH = Split-Path -Parent (Get-Command dotnet.exe -ErrorAction Stop).Source
           $launch = Join-Path $env:RUNNER_TEMP 'cadenza-publish.cmd'
           @'
           @echo off
+          set "PATH=%CADENZA_DOTNET_PATH%;%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem"
           call "%CADENZA_VS_PATH%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=amd64 -host_arch=amd64
           if errorlevel 1 exit /b 1
-          pwsh -NoProfile -File build\Test-PublishMatrix.ps1 -PackageDirectory artifacts/candidate -EvidenceDirectory artifacts/evidence
+          "%CADENZA_PWSH_PATH%" -NoProfile -File build\Test-PublishMatrix.ps1 -PackageDirectory artifacts/candidate -EvidenceDirectory artifacts/evidence
           exit /b %errorlevel%
           '@ | Set-Content -LiteralPath $launch -Encoding ascii
           & $launch

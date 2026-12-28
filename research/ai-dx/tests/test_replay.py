@@ -86,6 +86,7 @@ class ReplayTests(unittest.TestCase):
             image = "mcr.microsoft.com/dotnet/sdk@sha256:" + "a" * 64
             args = container_arguments(image, inputs, feed, limits)
             self.assertEqual("none", args[args.index("--network") + 1])
+            self.assertIn("ASPNETCORE_HTTP_PORTS=", args)
             self.assertIn("--read-only", args)
             self.assertEqual("never", args[args.index("--pull") + 1])
             self.assertEqual(str(limits.cpu), args[args.index("--cpus") + 1])

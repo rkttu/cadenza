@@ -47,7 +47,7 @@
 - [x] T018 [P] [US-004] `packaging/Cadenza.Agent/README.md`와 `packaging/Cadenza.Agent/README.ko.md`의 루프백 수신, 두 HTTP 경로, SSE와 이력 계약을 맞춥니다. 선행 T012. **독립 검증** 수신 주소, 외부 공개 범위, 두 도구 경로, LRU, 이력 누락 및 `store=false` 설명을 계약 시험과 대조합니다. `FR-005`, `FR-006`, `FR-007`, `SC-002`
 - [x] T019 [P] [US-005] `spec.md`, `packaging/Cadenza.Web/README.md`, `packaging/Cadenza.Web/README.ko.md`, `packaging/Cadenza.SdkResolver/README.md`, `packaging/Cadenza.SdkResolver/README.ko.md`를 확인한 결과에 맞게 정리합니다. 선행 T014, T016. **독립 검증** AOT 지원과 도구 차단, 정확 버전 및 별칭의 공급 경로, 네트워크와 캐시 예외가 시험 증거에 대응합니다. `FR-008`, `FR-009`, `SC-003`
 - [x] T020 [P] [US-001] `.github/workflows/ci.yml`과 `build/Test-CandidateEvidence.ps1`에서 1.0.17 후보 버전과 새 검사 ID를 선언하고 세 OS의 기존 회귀, 새 계약 및 게시 결과를 집계합니다. 선행 T001, T005, T012, T014, T016. **독립 검증** 정상 행렬은 합격하고 아티팩트 누락, 중복, 다른 후보 해시나 물리적 OS 또는 RID가 들어간 대조 증거는 실패합니다. `FR-001`, `FR-002`, `FR-004`~`FR-009`, `SC-001`~`SC-003`
-- [ ] T021 [US-001] `build/Test-CandidateEvidence.ps1`과 `tests/Cadenza.PackageTests/DocumentationTests.cs`를 사용해 동일 후보의 Windows, Linux, macOS 증거를 재조회하고 `artifacts/stabilization-1.0.17/final-verification.json`에 대조 결과와 증거 위치를 남깁니다. 선행 T017, T018, T019, T020. **독립 검증** 후보 7개와 SDK 조합 15개, 기본 Agent API 6건, Templates와 정확 버전 Resolver가 통과합니다. 새 테스트의 상태와 다섯 SDK의 실제 RID별 게시 결과 및 미지원 근거를 구분하고 필수 증거의 누락은 승인하지 않습니다. `FR-001`~`FR-009`, `SC-001`~`SC-003`
+- [x] T021 [US-001] `build/Test-CandidateEvidence.ps1`과 `tests/Cadenza.PackageTests/DocumentationTests.cs`를 사용해 동일 후보의 Windows, Linux, macOS 증거를 재조회하고 `artifacts/stabilization-1.0.17/final-verification.json`에 대조 결과와 증거 위치를 남깁니다. 선행 T017, T018, T019, T020. **독립 검증** 후보 7개와 SDK 조합 15개, 기본 Agent API 6건, Templates와 정확 버전 Resolver가 통과합니다. 새 테스트의 상태와 다섯 SDK의 실제 RID별 게시 결과 및 미지원 근거를 구분하고 필수 증거의 누락은 승인하지 않습니다. `FR-001`~`FR-009`, `SC-001`~`SC-003`
 
 **단계 완료 기준** 세 OS가 같은 후보를 사용한 근거와 각 스토리의 성공 및 부정 시험을 확인할 수 있습니다. 제품 완료 판단은 `SC-001`~`SC-003`으로 내립니다.
 
@@ -82,4 +82,8 @@ Linux x64의 `1.0.17-local.1`과 Windows x64의 `1.0.17-local.2`는 각 빌드�
 
 Resolver는 Windows의 파일 기반 앱에서 빈 버전, `latest`, `*` 요청을 각각 실행해 공개 안정판 `1.0.16`의 `Sdk.props`를 가져오는 경로와 캐시 재사용을 확인했습니다. 정확 버전의 격리 후보 복원과 HTTP 및 패키지 오류는 자동 시험으로 대조했습니다. AI-DX 오프라인 시험 24개를 두 OS에서 통과했으며 제품 진단 쌍 3개와 합성 복구 결과 4건을 따로 기록했습니다. 합성 결과는 실제 H5 판정에 사용하지 않습니다.
 
-로컬 근거는 `artifacts/stabilization-1.0.17/final-verification.json`에 모았습니다. 인수 집계는 Windows의 실제 근거와 합성 행렬 1건을 통과했고 잘못된 OS나 RID, 후보 해시 불일치, 행 누락과 중복을 각각 거부했습니다. `T021` 완료에는 macOS arm64 실행과 최종 후보의 원격 세 OS 게시 및 소비 검증이 남아 있습니다.
+로컬 근거는 `artifacts/stabilization-1.0.17/final-verification.json`에 모았습니다. 인수 집계는 Windows의 실제 근거와 합성 행렬 1건을 통과했고 잘못된 OS나 RID, 후보 해시 불일치, 행 누락과 중복, 실행 로그 누락을 각각 거부했습니다.
+
+2026년 12월 28일, `3d1c39aed89d8adb4e0d1975903dd875a99b5973`에서 빌드한 `1.0.17-ci.52208280308.1`의 패키지 7개와 소비 근거를 내려받아 원격 집계와 대조했습니다. Windows x64, Linux x64, macOS ARM64에서 SDK 조합 15개, 기본 Agent API 6건, Templates 및 정확 버전 Resolver가 통과했습니다. 각 OS에서 단위 테스트 13개와 패키지 테스트 22개를 통과했습니다. [세 OS 검증 작업](https://github.com/rkttu/cadenza/actions/runs/52208280308/job/161452509380)
+
+세 RID에서 기본 게시 사례 18개와 NativeAOT 사례 12개를 실행해 통과했습니다. NativeAOT 통과 범위는 Console, Worker, Web 소스 생성 라우트, MCP stdio 초기화입니다. Web 단축 라우트와 Agent의 반사 기반 도구 경로 6개는 NativeAOT 지원 범위에서 제외했습니다. 각 보고서에 실행 결과와 트리밍 및 AOT 경고를 남겼습니다. [Windows x64](https://github.com/rkttu/cadenza/actions/runs/52208280308/job/161446131117), [Linux x64](https://github.com/rkttu/cadenza/actions/runs/52208280308/job/161446131131), [macOS ARM64](https://github.com/rkttu/cadenza/actions/runs/52208280308/job/161446131119)
