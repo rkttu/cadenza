@@ -2,6 +2,8 @@
 
 > Read this in [한국어](README.ko.md).
 
+See the [Korean book samples](file-based-csharp-book/) for chapters 01–13 of the file-based C# programming book. Those examples pin Cadenza 1.0.17.
+
 Each `.cs` file is a self-contained file-based program — run it with:
 
 ```bash

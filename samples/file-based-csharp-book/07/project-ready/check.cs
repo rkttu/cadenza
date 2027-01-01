@@ -1,0 +1,47 @@
+using System.Globalization;
+
+var input = args;
+if (args is ["--prompt"])
+{
+    try
+    {
+        input =
+        [
+            Prompt.Text("Service name"),
+            Prompt.Text("Failed count"),
+            Prompt.Text("Allowed limit")
+        ];
+    }
+    catch (InvalidOperationException ex) when (Env.IsCi)
+    {
+        return Invalid(ex.Message);
+    }
+}
+if (input.Length < 3) return Invalid("missing-argument");
+if (input.Length > 3) return Invalid("unexpected-argument");
+
+if (!TryNumber(input[1], out var failed)) return Invalid("invalid-count");
+if (!TryNumber(input[2], out var limit)) return Invalid("invalid-limit");
+
+var decision = DeployPolicy.Evaluate(input[0], failed, limit);
+if (decision is not ("allow" or "blocked")) return Invalid(decision);
+
+WriteLine($"{input[0].Trim()}: {decision}");
+return decision == "allow" ? 0 : 1;
+
+static int Invalid(string code)
+{
+    Console.Error.WriteLine(code);
+    return 2;
+}
+
+static bool TryNumber(string text, out int? number)
+{
+    number = null;
+    if (string.IsNullOrWhiteSpace(text)) return true;
+    if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+        return false;
+
+    number = value;
+    return true;
+}

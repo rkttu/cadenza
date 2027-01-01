@@ -2,6 +2,8 @@
 
 > [English](README.md)로 보기.
 
+《Cadenza로 시작하는 파일 기반 C# 프로그래밍》의 01~13장 예제는 [책 실습 폴더](file-based-csharp-book/)에서 확인할 수 있습니다. 책 예제는 Cadenza 1.0.17을 사용합니다.
+
 각 `.cs` 파일은 file-based 프로그램 한 장으로 완결된 예시입니다 — 다음 명령으로 실행:
 
 ```bash
